@@ -23,7 +23,15 @@ SECRET_KEY = 'django-insecure-6d_#ekptae2f7tcjel+%(it8p(-*xpq2p^wtvpz92^d=h76c(9
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
 
-ALLOWED_HOSTS = []
+# The host names this site answers to: this computer, and a GitHub Codespace's forwarded address
+# (https://<codespace>-8000.app.github.dev). Without the Codespace entry Django answers every request that
+# arrives through the forwarded port with 400 Bad Request (DisallowedHost).
+ALLOWED_HOSTS = ["localhost", "127.0.0.1", "[::1]", ".app.github.dev"]
+
+# A Codespace serves the site over https through GitHub's proxy, so a form's Origin (https://...app.github.dev)
+# does not match the plain-http request Django sees. Trusting that origin lets logins, the cart and the Ask
+# tab post from a Codespace; everywhere else the usual CSRF check is unchanged.
+CSRF_TRUSTED_ORIGINS = ["https://*.app.github.dev"]
 
 
 # Application definition
