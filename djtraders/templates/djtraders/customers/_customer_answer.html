@@ -6,7 +6,12 @@
     {% if result %}
         {% if result.agent %}
             <div class="small mb-1">
-                <span class="dt-actor dt-actor-ai">AI</span> Written by the language model from the tools below.
+                {% if result.agent.text %}
+                    <span class="dt-actor dt-actor-ai">AI</span> Written by the language model from the tools below.
+                {% else %}
+                    {# The model gave no text (not set up, or no answer): the words below are our code's, not the AI's. #}
+                    <span class="dt-actor dt-actor-code">Our code</span> The language model gave no answer, so this is our code's message.
+                {% endif %}
                 {% if result.agent.check %}<span class="dt-subtle">Checked by our code:</span>
                     <mark class="dt-found">in the tool results</mark> <mark class="dt-not-found">not in them</mark>{% endif %}
             </div>

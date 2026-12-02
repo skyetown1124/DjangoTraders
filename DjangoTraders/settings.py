@@ -23,7 +23,15 @@ SECRET_KEY = 'django-insecure-6d_#ekptae2f7tcjel+%(it8p(-*xpq2p^wtvpz92^d=h76c(9
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
 
-ALLOWED_HOSTS = []
+# The host names this site answers to: this computer, and a GitHub Codespace's forwarded address
+# (https://<codespace>-8000.app.github.dev). Without the Codespace entry Django answers every request that
+# arrives through the forwarded port with 400 Bad Request (DisallowedHost).
+ALLOWED_HOSTS = ["localhost", "127.0.0.1", "[::1]", ".app.github.dev"]
+
+# A Codespace serves the site over https through GitHub's proxy, so a form's Origin (https://...app.github.dev)
+# does not match the plain-http request Django sees. Trusting that origin lets logins, the cart and the Ask
+# tab post from a Codespace; everywhere else the usual CSRF check is unchanged.
+CSRF_TRUSTED_ORIGINS = ["https://*.app.github.dev"]
 
 
 # Application definition
@@ -154,3 +162,13 @@ if agent_settings is not None and getattr(agent_settings, "AGENT_MODEL_KEY", "")
         if value:
             os.environ.setdefault(name, str(value))
 # endregion
+
+# region [WHY] a key on its own is enough in a Codespace
+# In a codespace the key arrives as a GitHub Codespaces secret (AGENT_MODEL_KEY, asked for by
+# .devcontainer/devcontainer.json) rather than from agent_settings.py. When only the key is set, the
+# Cohere address and model from the Week 12 guide are filled in, so the key alone switches the model on.
+# Without a key nothing is set and the assistant runs without a language model.
+# endregion
+if os.environ.get("AGENT_MODEL_KEY"):
+    os.environ.setdefault("AGENT_MODEL_URL", "https://api.cohere.com/compatibility/v1/chat/completions")
+    os.environ.setdefault("AGENT_MODEL_NAME", "command-r7b-12-2024")
