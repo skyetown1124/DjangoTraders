@@ -394,6 +394,17 @@ class Customer(models.Model):
 
 
     # region Assignment 3 additions (ported from the finished Assignment 3)
+    # Class settings the Assignment 3 methods below use.
+    # region [WHY] Additional feature A -- "Am I on pace with last year?"
+    # Not part of the assignment. The Total Revenue tile gives one
+    # year-to-date number; this card shows the whole path: the running total
+    # month by month for the chosen year beside the year before, so a
+    # customer can see when they pulled ahead or fell behind. The current
+    # year stops at the last day the data covers (data_horizon), and the
+    # headline compares both years at that same point.
+    # endregion
+    PACE_MEASURES = {"revenue": "Revenue", "units": "Units", "orders": "Orders"}
+
     # region [WHY] Assignment 3, Requirement 2 -- the customer dashboard
     # Every method below starts from _order_lines_frame(), which is filtered to
     # this customer's own placed orders, so every number on the customer
@@ -923,6 +934,13 @@ class Employee(models.Model):
 
 
     # region Assignment 3 additions (ported from the finished Assignment 3)
+    # Class settings the Assignment 3 methods below use.
+    # Stretch: a product only counts when it has some volume, so one tiny
+    # order cannot make a product look "far above" or "far below".
+    OUTLIER_MIN_ORDERS = 5
+
+    OUTLIER_RATIO = 1.5
+
     # region [WHY] Assignment 3, Requirement 1 -- category mix vs. the team
     # The team side is ONE combined figure per category: every employee's
     # placed-order revenue added together. No colleague is ever split out,
@@ -1371,6 +1389,83 @@ class Supplier(models.Model):
 
 
     # region Assignment 3 additions (ported from the finished Assignment 3)
+    # Class settings the Assignment 3 methods below use.
+    # What the comparison measures: label, column, kind (for formatting).
+    COMPARISON_MEASURES = [
+        ("Revenue", "revenue", "money"),
+        ("Orders", "orders", "count"),
+        ("Units sold", "units", "count"),
+        ("Revenue per order", "revenue_per_order", "money"),
+        ("Customers reached", "customers", "count"),
+    ]
+
+    # region [WHY] Assignment 3, Requirement 4 -- S2 "Where do my sales come from?"
+    # Revenue (or units, or orders) grouped by the ordering customer's
+    # country. customer_country was added to _lines_frame for this; the
+    # chart groups by country only and never shows a customer's name.
+    # endregion
+    COUNTRY_MEASURES = {
+        "revenue": ("revenue", "Revenue ($)"),
+        "units": ("quantity", "Units"),
+        "orders": ("order_id", "Orders"),
+    }
+
+    # region [WHY] Extra Credit 1 -- S3 "Is my year steady, or bunched into a few months?"
+    # A heatmap: one row per year, one column per month, each cell colored
+    # by that month's revenue (or units). Every month of every year is a
+    # cell, so a missing month shows as an empty (zero) square rather than
+    # disappearing. The "Show each year as % of its total" checkbox
+    # rescales each row to percentages of that year, so a small year and a
+    # big year can be read for SHAPE (steady vs. bunched) on the same scale.
+    # endregion
+    HEATMAP_MEASURES = {"revenue": ("revenue", "Revenue"), "units": ("quantity", "Units")}
+
+    # region [WHY] Additional feature B -- "Do I need to restock?"
+    # Not part of the assignment. For each of this supplier's products still
+    # on sale: units in stock plus units already on order, divided by how many
+    # units a month have been selling lately, gives "months of cover" -- how
+    # long the stock lasts at the recent pace. The pace is measured over the
+    # last 3, 6 or 12 months of order data (the control), ending at the last
+    # day the data covers (data_horizon). Only this supplier's own products
+    # and sales are used.
+    # endregion
+    STOCK_LOOKBACKS = (3, 6, 12)
+
+    # Months of cover below which a product needs attention.
+    REORDER_MONTHS = 1
+
+    WATCH_MONTHS = 2
+
+    # Status colors for the stock chart; each bar's label also names its
+    # status, so the color is never the only way to tell.
+    STOCK_COLORS = {"Reorder now": "#c0392b", "Watch": "#d4a017", "OK": "#6b8e23", "No recent sales": "#9aa5b1"}
+
+    # Bars longer than this are drawn at this length (their label says "12+").
+    STOCK_CHART_CAP = 12
+
+    # region [WHY] Additional feature C -- the Price Changes tab, mirrored from the ALI Cost tab
+    # The ALI App Central Cost tab (a separate project) lists one parent row per
+    # cost record with its lines underneath, shows the current price dimmed above
+    # the new one with a coloured percent change, a status pill, orange Yes flags
+    # (Overlap, Lapsed), server-side filters and a primary/secondary sort, and a
+    # server-built two-sheet Excel export. DjangoTraders has no cost records, but
+    # every order line keeps the unit price the product sold at, so a product's
+    # price history can be rebuilt from its lines: each run of orders at one
+    # price is a "price period" (the child rows). Only this supplier's own
+    # products and placed orders are used, like every other supplier view.
+    # endregion
+    PRICE_STATUSES = ("Raised", "Cut", "Unchanged", "No sales", "Discontinued")
+
+    PRICE_SORTS = {
+        "product": "Product", "category": "Category", "status": "Status",
+        "price": "Latest Price", "change": "Change", "since": "Price Since",
+        "last_sold": "Last Sold", "units": "Units Sold",
+    }
+
+    PRICE_FLAGS = {"any": "Any", "off_list": "Off list", "lapsed": "Lapsed"}
+
+    LAPSED_MONTHS = 6
+
     # region [WHY] Assignment 3, Requirement 3 -- the supplier dashboard
     # Every chart starts from _placed_lines() (only this supplier's
     # products, only placed orders) turned into a DataFrame, the same
