@@ -68,7 +68,7 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(f"All {self.passed} checks passed."))
 
     # region Helpers
-    def check(self, ok, label):
+    def expect(self, ok, label):
         """Records one check and prints it."""
         if ok:
             self.passed += 1
@@ -82,14 +82,14 @@ class Command(BaseCommand):
         try:
             response = getattr(client, method)(url, data or {})
         except Exception as error:  # a crash in a view is exactly what the smoke test is for
-            self.check(False, f"{label}: raised {type(error).__name__}: {error}")
+            self.expect(False, f"{label}: raised {type(error).__name__}: {error}")
             return ""
-        self.check(response.status_code == status, f"{label}: status {response.status_code} (expected {status})")
+        self.expect(response.status_code == status, f"{label}: status {response.status_code} (expected {status})")
         text = response.content.decode("utf-8", errors="replace") if response.get("Content-Type", "").startswith("text") else ""
         for snippet in contains:
-            self.check(snippet in text, f"{label}: shows {snippet!r}")
+            self.expect(snippet in text, f"{label}: shows {snippet!r}")
         for snippet in absent:
-            self.check(snippet not in text, f"{label}: does not show {snippet!r}")
+            self.expect(snippet not in text, f"{label}: does not show {snippet!r}")
         return text
 
     @staticmethod
@@ -119,14 +119,14 @@ class Command(BaseCommand):
     def check_registry(self):
         self.stdout.write("The assistant's registry")
         names = [tool.name for tool in tools.TOOL_LIST]
-        self.check(names == STARTER_TOOLS, "the registry holds exactly the starter's tools, in order")
-        self.check(all(tools.TOOLS_ON.get(name) for name in STARTER_TOOLS), "every starter tool is switched on")
-        self.check(set(tools.TOOLS_ON) == set(STARTER_TOOLS), "no extra on/off switches")
+        self.expect(names == STARTER_TOOLS, "the registry holds exactly the starter's tools, in order")
+        self.expect(all(tools.TOOLS_ON.get(name) for name in STARTER_TOOLS), "every starter tool is switched on")
+        self.expect(set(tools.TOOLS_ON) == set(STARTER_TOOLS), "no extra on/off switches")
         for name in EMPLOYEE_TOOLS:
-            self.check(tools.get_tool(name, "customer") is None, f"{name} cannot be fetched for a customer")
+            self.expect(tools.get_tool(name, "customer") is None, f"{name} cannot be fetched for a customer")
         slowing = tools.get_tool("slowing_customers", "employee")
         _, errors = tools.clean_arguments(slowing, {"gaps": 9})
-        self.check(errors == ["gaps must be between 1 and 5."], "gaps = 9 is refused with the range message")
+        self.expect(errors == ["gaps must be between 1 and 5."], "gaps = 9 is refused with the range message")
 
     def check_employee_pages(self, customer, employee, supplier):
         self.stdout.write("\nPages and tabs, as an employee")
@@ -156,10 +156,10 @@ class Command(BaseCommand):
         self.page(client, reverse("djtraders:supplier_prices_grid", args=[sid]), "supplier price grid")
         try:
             export = client.get(reverse("djtraders:supplier_prices_export", args=[sid]))
-            self.check(export.status_code == 200 and "spreadsheetml" in export.get("Content-Type", ""),
+            self.expect(export.status_code == 200 and "spreadsheetml" in export.get("Content-Type", ""),
                        "supplier Excel export downloads an .xlsx")
         except Exception as error:
-            self.check(False, f"supplier Excel export: raised {type(error).__name__}: {error}")
+            self.expect(False, f"supplier Excel export: raised {type(error).__name__}: {error}")
 
     def check_employee_assistant(self, customer, employee):
         self.stdout.write("\nAssignment 4 tools, as an employee")
@@ -168,12 +168,12 @@ class Command(BaseCommand):
 
         def button(name, contains, label):
             text = self.page(client, url, label, method="post", data={"tool": name, "example": ""}, contains=contains)
-            self.check(NOT_BUILT not in text, f"{label}: is built")
+            self.expect(NOT_BUILT not in text, f"{label}: is built")
             return text
 
         def typed(question, contains, label):
             text = self.page(client, url, label, method="post", data={"question": question}, contains=contains)
-            self.check(NOT_BUILT not in text, f"{label}: is built")
+            self.expect(NOT_BUILT not in text, f"{label}: is built")
 
         like = ["patterns to try"]
         if "Nothing to suggest" in button("customers_like_this_one", [], "customers_like_this_one by button"):
