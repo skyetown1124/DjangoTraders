@@ -70,7 +70,8 @@ This project contains:
 2. Wait for setup (the first time takes a few minutes: Postgres starts with the class data and the
    requirements install).
 3. The site starts by itself in a terminal and port 8000 opens in your browser. If it does not, run
-   `python manage.py runserver` and open port 8000 from the **Ports** tab.
+   `python manage.py runserver 0.0.0.0:8000` and open port 8000 from the **Ports** tab. (Plain
+   `runserver` listens only on 127.0.0.1, which the Codespace's port forwarding cannot reach.)
 
 The `.devcontainer/` folder does all of this, and `settings.py` works unchanged. The port is private:
 only you, signed in to GitHub, can open it.

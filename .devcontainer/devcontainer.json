@@ -10,8 +10,10 @@
     "postCreateCommand": "pip install --user -r requirements.txt",
     // Each time the editor opens: install anything requirements.txt gained since the codespace was
     // made (Assignment 4 added scikit-learn and openpyxl), then start the site in a terminal. Port
-    // 8000 opens in the browser by itself. Stop it with Ctrl+C; start it again with the same command.
-    "postAttachCommand": "pip install --user -q -r requirements.txt && python manage.py runserver",
+    // 8000 opens in the browser by itself. 0.0.0.0, not the default 127.0.0.1: the app container shares the db
+    // container's network, and GitHub's port forwarding only reaches a server listening on every interface.
+    // Stop it with Ctrl+C; start it again with the same command.
+    "postAttachCommand": "pip install --user -q -r requirements.txt && python manage.py runserver 0.0.0.0:8000",
     // Assignment 4: the assistant's language model. GitHub asks for these when a codespace is created
     // (or set them under Settings > Codespaces > Secrets). They arrive as environment variables, so no
     // key file is needed in a codespace; settings.py fills in Cohere's address and model when only the
