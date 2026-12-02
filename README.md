@@ -69,6 +69,23 @@ DjangoTraders database and installs `requirements.txt`, so `settings.py` works u
    `.gitignore`, so it is never committed.
 3. `python manage.py runserver`, then open the forwarded port 8000 from the **Ports** tab.
 
+## Pipeline (GitHub Actions) and the smoke test
+
+`.github/workflows/ci.yml` runs on every push and pull request, and by hand from the **Actions** tab
+(**DjangoTraders checks → Run workflow**). It starts Postgres 16 with the class data (the same file
+the Codespace loads), installs `requirements.txt`, and then checks, in order:
+
+1. that `DjangoTraders/agent_settings.py` (your key) is **not** in the repository,
+2. that every Python file compiles and every JavaScript file parses,
+3. `python manage.py check`,
+4. `python manage.py smoke_test`: every page and tab as the right user, the Assignment 3 dashboards,
+   Price Changes and its Excel export, and the Assignment 4 tools by button and by typed question, the
+   gaps range message, a customer being unable to see or call the employee tools, and the call brief
+   with no language model.
+
+The smoke test only reads; it needs no language model or key. Run it yourself, in the Codespace or on
+your computer, with `python manage.py smoke_test`.
+
 ## Logging in
 
 | Who | Page | Lands on |
