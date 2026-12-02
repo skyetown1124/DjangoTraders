@@ -1,14 +1,7 @@
 <!--
-    The order_detail view's template: an order's info, shipping details,
-    customer and line items. It follows the Order model in every direction:
-    order.customer, employee and ship_via are forward foreign keys, order_lines
-    (order.orderdetail_set) is the reverse relationship, and each line reaches
-    its Product and Supplier through the view's select_related.
-
-    Only the Line Items table calls a Make*DataTable() function
-    (MakeOrderDetailsDataTable); the others stay plain tables. Cancel Order
-    (Order Info's footer) shows only when can_cancel_order is true (views/orders.py): a
-    placed order from today, for that order's customer or an employee.
+    The order_detail view's template: an order's info, shipping details, customer and line items. Only the Line
+    Items table calls a Make*DataTable() function (MakeOrderDetailsDataTable). Cancel Order shows only when
+    can_cancel_order is true (a placed order from today, for its customer or an employee).
 -->
 {% extends "common/base.html" %}
 {% load humanize %}
@@ -103,7 +96,7 @@
         <div class="col-md-3">
             <div class="dt-card mb-3">
                 <h5 class="dt-card-title">Customer</h5>
-                {# Order.customer is nullable (SET_NULL) -- an order can outlive its customer record. #}
+                {# Order.customer is nullable: an order can outlive its customer record. #}
                 {% if order.customer %}
                     <table class="table mb-0">
                         <tbody>
@@ -140,7 +133,6 @@
         </thead>
 
         <tbody>
-            {# Loops over order_lines -- annotated in the view with a per-row line_total. #}
             {% for line in order_lines %}
                 <tr>
                     <td><a href="{% url 'djtraders:product_detail' line.product.product_id %}">{{ line.product.product_name }}</a></td>

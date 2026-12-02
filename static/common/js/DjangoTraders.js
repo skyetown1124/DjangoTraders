@@ -1,23 +1,23 @@
 /**
- * Project-wide custom JavaScript. base.html loads it after jQuery,
- * DataTables and jQuery UI, so everything here can rely on all three.
- * It holds what more than one kind of page uses, plus the supplier page's
- * table; the other entities' functions live in customers.js, employees.js
- * and orders.js.
+ * Project-wide custom JavaScript. base.html loads it after jQuery, DataTables and jQuery UI, so
+ * everything here can rely on all three. It holds what more than one kind of page uses; the other
+ * entities' functions live in customers.js, employees.js, orders.js and agent.js (the Ask tab).
  *
  *   MakeListDataTable, MakeOrdersDataTable, MakeProductRevenueDataTable - DataTables
  *   ActivatePageTabs, LoadPageTab          - load each tab's content by AJAX
- *   ActivateChartControls, ShortErrorText  - the customer and supplier dashboard
- *                                            controls (Assignment 3)
- *   ActivateThemeToggle and helpers        - the light/dark toggle (dark mode)
+ *   ActivateChartControls, ShortErrorText  - the dashboard card controls (Assignment 3): each
+ *                                            .js-chart-controls bar reloads its own card
+ *   ActivateThemeToggle and helpers        - the light/dark toggle (theme-init.js applies the
+ *                                            saved choice before the page draws)
+ *
+ * suppliers.js runs the supplier's Price Changes tab.
  */
 
 // #region DataTables
 
 /**
- * Customer and product lists: 20 rows per page, search box top right,
- * page-size menu bottom left, and no sorting on the last (Actions)
- * column, which holds icons, not data.
+ * Customer and product lists: 20 rows per page, search box top right, page-size menu bottom
+ * left, and no sorting on the last (Actions) column, which holds icons, not data.
  * @param {string} tableId - selector for the table, e.g. "#customer-table"
  */
 function MakeListDataTable(tableId) {
@@ -35,8 +35,8 @@ function MakeListDataTable(tableId) {
 }
 
 /**
- * Any table of orders (a customer's, a product's, a supplier's), newest
- * first. Column 1 is Order Date; DataTables' own default sorts column 0 ascending.
+ * Any table of orders (a customer's, a product's, a supplier's), newest first. Column 1 is
+ * Order Date; DataTables' own default sorts column 0 ascending.
  * @param {string} tableId - selector for the table
  */
 function MakeOrdersDataTable(tableId) {
@@ -64,27 +64,30 @@ function MakeProductRevenueDataTable(tableId) {
 // #region Page tabs
 
 /**
- * Wires up a Bootstrap tab control. Each tab's content is a partial
- * template fetched from the tab button's data-url and put into its pane,
- * the first time that tab is shown (see LoadPageTab).
+ * Wires up a Bootstrap tab control. Each tab's content is a partial template fetched from the
+ * tab button's data-url and put into its pane, the first time that tab is shown (see LoadPageTab).
  * @param {string} tabsSelector - selector for the tab list, e.g. "#employee-tabs"
  */
 function ActivatePageTabs(tabsSelector) {
     const $tabs = $(tabsSelector);
 
-    // Bootstrap fires shown.bs.tab on the button that just became active.
-    $tabs.on("shown.bs.tab", "button[data-bs-toggle='tab']", function () {
+    /** Bootstrap fires shown.bs.tab on the button that just became active. */
+    function HandleTabShown() {
         LoadPageTab($(this));
-    });
+    }
 
+    // #region Event wiring
+    // What the visitor does -> the function that runs.
+    $tabs.find("button[data-bs-toggle='tab']").on("shown.bs.tab", HandleTabShown);   // a tab is shown
     // The first tab is already active, so no event fires for it; load it directly.
     LoadPageTab($tabs.find("button.active"));
+    // #endregion
 }
 
 /**
- * Loads one tab's content (once), then switches on whatever it contains:
- * a DataTable for each known table id, and each dashboard control.
- * jQuery's .html() also runs the <script> inside each Plotly chart, which draws it.
+ * Loads one tab's content (once), then switches on whatever it contains: a DataTable for each
+ * known table id, and each dashboard control. jQuery's .html() also runs the <script> inside
+ * each Plotly chart, which draws it.
  * @param {jQuery} $tabButton - the tab button that was shown
  */
 function LoadPageTab($tabButton) {
@@ -93,39 +96,47 @@ function LoadPageTab($tabButton) {
     if ($pane.data("loaded")) {
         return;
     }
+
+    /** Puts the fetched content in the pane, then activates the tables and controls inside it. */
+    function ShowTab(html) {
+        $pane.html(html).data("loaded", true);
+
+        if ($pane.find("#orders-table").length) {
+            MakeOrdersDataTable("#orders-table");
+        }
+        if ($pane.find("#supplier-orders-table").length) {
+            MakeOrdersDataTable("#supplier-orders-table");
+        }
+        if ($pane.find("#product-revenue-table").length) {
+            MakeProductRevenueDataTable("#product-revenue-table");
+        }
+        if ($pane.find("#employees-table").length) {
+            MakeEmployeesDataTable("#employees-table");
+        }
+        if ($pane.find("#leaderboard-table").length) {
+            MakeLeaderboardDataTable("#leaderboard-table");
+        }
+
+        ActivateYearDropdown($pane);
+        ActivateAnnualTrend($pane);
+        ActivatePairsDropdown($pane);
+        ActivateAskBox($pane);
+        ActivateBreakdownControls($pane);
+        ActivateCustomerControls($pane);
+        ActivateTeamComparison($pane);
+        ActivateRevenueOverTime($pane);
+        ActivateChartControls($pane);   // Assignment 3: customer, employee and supplier dashboard controls
+    }
+
+    function ShowTabError(xhr) {
+        // Assignment 3: a 403 says who the tab is for, instead of a generic error.
+        $pane.text(xhr.status === 403
+            ? "This tab is only for the logged-in customer or supplier it belongs to, or an employee."
+            : "Could not load this tab. Please try again.");
+    }
+
     $pane.text("Loading…");
-    $.get($tabButton.data("url"))
-        .done(function (html) {
-            $pane.html(html).data("loaded", true);
-
-            if ($pane.find("#orders-table").length) {
-                MakeOrdersDataTable("#orders-table");
-            }
-            if ($pane.find("#supplier-orders-table").length) {
-                MakeOrdersDataTable("#supplier-orders-table");
-            }
-            if ($pane.find("#product-revenue-table").length) {
-                MakeProductRevenueDataTable("#product-revenue-table");
-            }
-            if ($pane.find("#employees-table").length) {
-                MakeEmployeesDataTable("#employees-table");
-            }
-            if ($pane.find("#leaderboard-table").length) {
-                MakeLeaderboardDataTable("#leaderboard-table");
-            }
-
-            ActivateYearDropdown($pane);
-            ActivateBreakdownControls($pane);
-            ActivateCustomerControls($pane);
-            ActivateTeamComparison($pane);
-            ActivateRevenueOverTime($pane);
-            ActivateChartControls($pane);
-        })
-        .fail(function (xhr) {
-            $pane.text(xhr.status === 403
-                ? "This tab is only for the logged-in customer or supplier it belongs to, or an employee."
-                : "Could not load this tab. Please try again.");
-        });
+    $.get($tabButton.data("url")).done(ShowTab).fail(ShowTabError);
 }
 
 // #endregion
@@ -207,7 +218,7 @@ function ActivateChartControls($pane) {
     Page colors switch on their own: Bootstrap reads data-bs-theme, and
     DjangoTraders.css redefines the --dt-* tokens under it. Plotly charts
     are different -- the server draws them with fixed light colors
-    (_figure_html, models.py) -- so ThemeChart recolors each one in the
+    (figure_html, charts.py) -- so ThemeChart recolors each one in the
     browser with Plotly.relayout: transparent background, light text, dim
     grid lines, and a light trend line. It saves each chart's original
     light colors the first time, so switching back restores them exactly.

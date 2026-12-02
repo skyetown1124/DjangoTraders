@@ -39,12 +39,12 @@
                             </button>
                         </form>
                         {% if current_employee %}
-                            <a href="{% url 'djtraders:employee_detail' current_employee.employee_id %}"
+                            <a href="{% url 'djtraders:employee_me' %}"
                                class="dt-link-wrap btn dt-btn-secondary-customer dt-hover-shadow">
                                 Cancel
                             </a>
                         {% elif current_customer %}
-                            <a href="{% url 'djtraders:customer_detail' current_customer.customer_id %}"
+                            <a href="{% url 'djtraders:customer_me' %}"
                                class="dt-link-wrap btn dt-btn-secondary-customer dt-hover-shadow">
                                 Cancel
                             </a>

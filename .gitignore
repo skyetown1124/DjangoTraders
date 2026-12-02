@@ -5,3 +5,5 @@ __pycache__/
 .DS_Store
 __MACOSX/
 *.sqlite3
+# Holds the Cohere key: never commit or zip it.
+DjangoTraders/agent_settings.py

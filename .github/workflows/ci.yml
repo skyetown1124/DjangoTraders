@@ -1,0 +1,77 @@
+# DjangoTraders pipeline: on every push and pull request (and by hand from the Actions tab), start
+# Postgres with the class data, install the requirements, check the project, and run the smoke test
+# (python manage.py smoke_test), which opens every page as the right user and runs the Assignment 4
+# tools. It needs no language model and no key: the smoke test ignores AGENT_MODEL_* while it runs.
+name: DjangoTraders checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # The same database the Codespace uses (.devcontainer/docker-compose.yml): Postgres 16, the class
+    # password, and the DjangoTraders database, so settings.py works unchanged.
+    services:
+      db:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ISM672Python
+          POSTGRES_DB: DjangoTraders
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: ISM672Python
+      PYTHONUNBUFFERED: "1"
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      # The key file must never be committed; stop at once if it was.
+      - name: No Cohere key in the repository
+        run: |
+          if [ -f DjangoTraders/agent_settings.py ]; then
+            echo "::error::DjangoTraders/agent_settings.py is committed. It holds your Cohere key: remove it from the repository and rotate the key."
+            exit 1
+          fi
+
+      - name: Set up Python 3.13 (the Codespace's version)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install the requirements
+        run: pip install -r requirements.txt
+
+      - name: Load the DjangoTraders data
+        run: psql -v ON_ERROR_STOP=1 -q -d DjangoTraders -f .devcontainer/db/01_djangotraders.sql
+
+      - name: Python files compile
+        run: python -m compileall -q DjangoTraders djtraders manage.py
+
+      - name: JavaScript files parse
+        run: for f in static/common/js/*.js; do node --check "$f"; done
+
+      - name: Django system check
+        run: python manage.py check
+
+      - name: Smoke test (every page and the Assignment 4 tools)
+        run: python manage.py smoke_test

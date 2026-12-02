@@ -28,78 +28,32 @@ from ..models import Category, Customer, Order, OrderDetail, Product
 from .access import customer_access_denied, order_access_denied
 
 
-def order_detail(request, order_id):
+# region Start New Order (button on the Customer Detail page)
+def order_create(request, customer_id):
     """
-    A single order: its info, shipping details, customer and line items. The
-    page follows the Order model in every direction: order.customer, employee
-    and ship_via are forward foreign keys, and the lines are the reverse
-    relationship (order.orderdetail_set), each reaching its Product and that
-    Product's Supplier through another forward key.
-
-    Anyone may view the page. Only Cancel Order (order_delete) is gated, so
-    can_cancel_order is computed here: a placed order from today, for the
-    order's own customer or an employee.
+    Starts (or resumes) this customer's cart in request.session["cart"], then goes to order_build. POST only.
+    A cart belonging to a different customer is replaced, so nobody is shown someone else's leftovers.
     """
-    order = get_object_or_404(Order, pk=order_id)
-
-    # select_related("product__supplier") fetches every line's Product and
-    # Supplier in this one query, instead of one extra query per line.
-    order_lines = order.orderdetail_set.select_related("product__supplier")
-
-    can_cancel_order = order.order_date == timezone.now().date() and not order_access_denied(
-        request, order
-    )
-
-    context = {
-        "order": order,
-        "order_lines": order_lines,
-        "can_cancel_order": can_cancel_order,
-    }
-    return render(request, "djtraders/orders/order_detail.html", context)
-
-
-def order_delete(request, order_id):
-    """
-    Cancels a placed order with a real DELETE (OrderDetail's CASCADE removes its
-    lines), but only on the day it was placed; order_date is the placed flag and
-    is never touched after commit. A still-open cart (order_date is None) is
-    refused. Open to the order's own customer or an employee. There is no
-    confirm step, like Commit Order. order_detail only shows the button when this
-    would succeed; any other way here (a stale page, a typed URL) fails the same
-    checks and is redirected back.
-    """
-    order = get_object_or_404(Order, pk=order_id)
-
-    if order_access_denied(request, order):
-        return redirect("djtraders:home")
+    if customer_access_denied(request, customer_id):
+        return redirect("djtraders:customer_detail", customer_id=customer_id)
 
     if request.method != "POST":
-        return redirect("djtraders:order_detail", order_id=order.order_id)
-
-    if order.order_date is None or order.order_date != timezone.now().date():
-        return redirect("djtraders:order_detail", order_id=order.order_id)
-
-    customer_id = order.customer_id
-    order.delete()
-
-    if customer_id:
         return redirect("djtraders:customer_detail", customer_id=customer_id)
-    return redirect("djtraders:home")
+
+    cart = request.session.get("cart")
+    if not cart or cart.get("customer_id") != customer_id:
+        request.session["cart"] = {"customer_id": customer_id, "lines": {}}
+
+    return redirect("djtraders:order_build", customer_id=customer_id)
+# endregion
 
 
+# region Order Build page
 def _cart_lines(cart):
     """
-    Turns the session cart's "lines" dict into a list of OrderDetail-shaped
-    objects (.product, .unit_price, .quantity, .discount, .discount_percent,
-    .line_total). A SimpleNamespace stands in for a model instance, since a cart
-    that is abandoned never gets a real OrderDetail row, but the line template
-    and the running total are built the same either way.
-
-    Each line stores a quantity and a discount, the discount as the same 0.0-1.0
-    fraction OrderDetail.discount uses (order_add_line converts the form's
-    percentage once); discount_percent exists only for display. unit_price is the
-    product's current price, looked up on every call, including at commit. A
-    product that no longer exists is skipped.
+    Turns the session cart's "lines" dict into OrderDetail-shaped objects (a SimpleNamespace stands in for a
+    model instance, since an abandoned cart never gets a database row). The discount is the 0.0-1.0 fraction
+    OrderDetail.discount uses, and unit_price is the product's current price.
     """
     product_ids = [int(product_id) for product_id in cart.get("lines", {})]
     products_by_id = Product.objects.in_bulk(product_ids)
@@ -125,35 +79,10 @@ def _cart_lines(cart):
     return lines
 
 
-def order_create(request, customer_id):
-    """
-    Starts (or resumes) this customer's cart in request.session["cart"], then
-    goes to order_build. POST only, because it writes session data. A cart is
-    reused only if it already belongs to this customer_id; otherwise a fresh
-    empty one replaces it, so a different customer on the same browser never sees
-    someone else's leftovers. There is at most one open cart per browser session.
-    """
-    if customer_access_denied(request, customer_id):
-        return redirect("djtraders:customer_detail", customer_id=customer_id)
-
-    if request.method != "POST":
-        return redirect("djtraders:customer_detail", customer_id=customer_id)
-
-    cart = request.session.get("cart")
-    if not cart or cart.get("customer_id") != customer_id:
-        request.session["cart"] = {"customer_id": customer_id, "lines": {}}
-
-    return redirect("djtraders:order_build", customer_id=customer_id)
-
-
 def _add_to_cart_context(request, customer, category_id=""):
     """
-    Everything the Add to Cart card (_order_add_card.html) needs, as one dict,
-    shared by the four views that render it. category_id narrows the Product
-    search the way product_list's Category filter does; "" means every
-    non-discontinued product. product_stock is {product_id: units_in_stock} for
-    those products, embedded in the page so orders.js can block a too-large
-    quantity early; OrderDetailForm.clean() (forms.py) is the real check.
+    Everything the Add to Cart card (_order_add_card.html) needs, shared by the four views that render it.
+    product_stock lets orders.js block a too-large quantity early; OrderDetailForm.clean() is the real check.
     """
     detail_form = OrderDetailForm(
         category_id=category_id,
@@ -170,33 +99,10 @@ def _add_to_cart_context(request, customer, category_id=""):
     }
 
 
-def order_add_card(request, customer_id):
-    """
-    AJAX endpoint behind the cart's Filter by Category dropdown: returns just the
-    Add to Cart card, rendered for the "category" GET parameter (empty means all),
-    which orders.js swaps in. It reads nothing from the cart and writes nothing.
-    """
-    if customer_access_denied(request, customer_id):
-        return HttpResponse("Not allowed.", status=403)
-
-    customer = get_object_or_404(Customer, pk=customer_id)
-    return render(
-        request,
-        "djtraders/orders/_order_add_card.html",
-        _add_to_cart_context(request, customer, category_id=request.GET.get("category", "")),
-    )
-
-
 def order_build(request, customer_id):
     """
-    The shopping cart page. There is no Order row until commit: the page is built
-    from request.session["cart"] (see _cart_lines) and a fresh Customer lookup. A
-    missing cart, or one for another customer, is started here, so a typed or
-    bookmarked URL still reaches a working page.
-
-    The Place Order form starts with the customer's on-file name and address and
-    default dates, all editable (OrderCommitForm and its default_* helpers in
-    forms.py). It requires an employee, a business rule rather than a database one.
+    The shopping cart page, built from request.session["cart"] (see _cart_lines); a missing cart, or one for
+    another customer, is started here. The Place Order form starts with the customer's address and default dates.
     """
     if customer_access_denied(request, customer_id):
         return redirect("djtraders:customer_detail", customer_id=customer_id)
@@ -233,19 +139,24 @@ def order_build(request, customer_id):
     return render(request, "djtraders/orders/order_build.html", context)
 
 
+def order_add_card(request, customer_id):
+    """AJAX endpoint behind the Filter by Category dropdown: returns just the Add to Cart card for the "category" parameter."""
+    if customer_access_denied(request, customer_id):
+        return HttpResponse("Not allowed.", status=403)
+
+    customer = get_object_or_404(Customer, pk=customer_id)
+    return render(
+        request,
+        "djtraders/orders/_order_add_card.html",
+        _add_to_cart_context(request, customer, category_id=request.GET.get("category", "")),
+    )
+
+
 def order_add_line(request, customer_id):
     """
-    AJAX endpoint behind the Add to Cart form (orders.js): adds a product and
-    quantity to request.session["cart"]["lines"], or raises the quantity of a
-    product already there. Returns JSON, not a redirect, so the page never
-    reloads while lines are added.
-
-    On success the JSON carries row_html (the line's table row), card_html (a
-    fresh, empty Add to Cart card) and the new total. A validation failure
-    returns only error messages, so the user keeps what they typed. unit_price is
-    never submitted: _cart_lines prices every line fresh. Stock and the discount
-    ceiling (10% for a customer's own cart, 100% when an employee is driving it)
-    are checked by OrderDetailForm (forms.py).
+    AJAX endpoint behind the Add to Cart form (orders.js): adds a product and quantity to the session cart.
+    It returns JSON, not a redirect: on success the new row, a fresh Add to Cart card and the total; on a
+    validation failure only the error messages. Stock and the discount ceiling are checked by OrderDetailForm.
     """
     if customer_access_denied(request, customer_id):
         return JsonResponse({"success": False, "errors": {"__all__": ["Not allowed."]}}, status=403)
@@ -260,20 +171,17 @@ def order_add_line(request, customer_id):
     employee_initiated = bool(request.session.get("current_user"))
     form = OrderDetailForm(request.POST, employee_initiated=employee_initiated)
     if not form.is_valid():
-        # get_json_data() gives plain {field: [{"message", "code"}]} dicts, which
-        # JsonResponse can encode; Django's own ErrorDict cannot be.
+        # get_json_data() gives plain dicts that JsonResponse can encode; Django's ErrorDict cannot be.
         return JsonResponse({"success": False, "errors": form.errors.get_json_data()}, status=400)
 
     product = form.cleaned_data["product"]
     quantity = form.cleaned_data["quantity"]
-    # The form validates the typed percentage; it becomes the 0.0-1.0 fraction
-    # OrderDetail.discount uses here, once.
+    # The typed percentage becomes the 0.0-1.0 fraction OrderDetail.discount uses.
     discount = form.cleaned_data["discount_percent"] / 100
 
     product_key = str(product.product_id)
     existing = cart["lines"].get(product_key, {"quantity": 0, "discount": 0.0})
-    # Adding a product again sums the quantity but replaces the discount: a line
-    # has one discount, not one per click.
+    # Adding a product again sums the quantity but replaces the discount: a line has one discount.
     cart["lines"][product_key] = {
         "quantity": existing["quantity"] + quantity,
         "discount": discount,
@@ -289,8 +197,7 @@ def order_add_line(request, customer_id):
         request=request,
     )
     cart_total = sum(line.line_total for line in cart_lines)
-    # A fresh, empty card: what "starting over" looks like is decided here, not
-    # by JavaScript clearing fields one at a time.
+    # A fresh, empty card: "starting over" is decided here, not by JavaScript clearing fields.
     customer = get_object_or_404(Customer, pk=customer_id)
     card_html = render_to_string(
         "djtraders/orders/_order_add_card.html",
@@ -308,18 +215,43 @@ def order_add_line(request, customer_id):
     )
 
 
+def order_remove_line(request, customer_id, product_id):
+    """Removes one product line from the session cart; there is no database row before commit. POST only."""
+    if customer_access_denied(request, customer_id):
+        return redirect("djtraders:customer_detail", customer_id=customer_id)
+
+    if request.method != "POST":
+        return redirect("djtraders:order_build", customer_id=customer_id)
+
+    cart = request.session.get("cart")
+    if cart and cart.get("customer_id") == customer_id:
+        cart["lines"].pop(str(product_id), None)
+        request.session.modified = True
+
+    return redirect("djtraders:order_build", customer_id=customer_id)
+
+
+def order_clear_cart(request, customer_id):
+    """Empties the session cart without committing it, like order_remove_line but for every line."""
+    if customer_access_denied(request, customer_id):
+        return redirect("djtraders:customer_detail", customer_id=customer_id)
+
+    if request.method != "POST":
+        return redirect("djtraders:order_build", customer_id=customer_id)
+
+    cart = request.session.get("cart")
+    if cart and cart.get("customer_id") == customer_id:
+        cart["lines"] = {}
+        request.session.modified = True
+
+    return redirect("djtraders:order_build", customer_id=customer_id)
+
+
 def order_commit(request, customer_id):
     """
-    Places the cart: the one point where anything is written to the database.
-    Inside one transaction it saves an Order (employee, dates and ship_* from
-    OrderCommitForm; order_date is today), one OrderDetail per cart line, and
-    subtracts each line's quantity from the product's units_in_stock, so either
-    all of it is written or none. The session cart is cleared only after that
-    succeeds.
-
-    Stock is re-read from the database and checked again first, because the check
-    made when a line was added may be out of date; any shortfall (stock_errors)
-    cancels the whole commit. A missing or empty cart goes back to order_build.
+    Places the cart: the one point where anything is written to the database. Inside one transaction it saves an
+    Order, one OrderDetail per cart line, and subtracts each quantity from units_in_stock, so either all of it is
+    written or none. Stock is re-read and checked again first; any shortfall cancels the commit.
     """
     if customer_access_denied(request, customer_id):
         return redirect("djtraders:customer_detail", customer_id=customer_id)
@@ -337,8 +269,7 @@ def order_commit(request, customer_id):
         return redirect("djtraders:order_build", customer_id=customer_id)
 
     form = OrderCommitForm(request.POST)
-    # The stock each cart line carries was current when the line was added, not
-    # necessarily now, so it is re-read here, right before anything is written.
+    # Stock may have changed since the line was added, so it is re-read right before anything is written.
     fresh_products = Product.objects.in_bulk(
         [line.product.product_id for line in cart_lines]
     )
@@ -351,8 +282,7 @@ def order_commit(request, customer_id):
             )
 
     if form.is_valid() and not stock_errors:
-        # ship_* is one of OrderCommitForm's own fields, so save(commit=False)
-        # already set it from what was submitted.
+        # save(commit=False) already set the ship_* fields from what was submitted.
         order = form.save(commit=False)
         order.customer = customer
         order.order_date = timezone.now().date()
@@ -388,42 +318,52 @@ def order_commit(request, customer_id):
         **_add_to_cart_context(request, customer),
     }
     return render(request, "djtraders/orders/order_build.html", context)
+# endregion
 
 
-def order_remove_line(request, customer_id, product_id):
+# region Order Detail page
+def order_detail(request, order_id):
     """
-    Removes one product line from the cart entirely. It only pops product_id out
-    of request.session["cart"]["lines"]; there is no database row before commit.
-    POST only, like the other cart-changing views.
+    A single order: its info, shipping details, customer and line items. Anyone may view it; only Cancel Order is
+    gated, so can_cancel_order is computed here (a placed order from today, for its own customer or an employee).
     """
-    if customer_access_denied(request, customer_id):
-        return redirect("djtraders:customer_detail", customer_id=customer_id)
+    order = get_object_or_404(Order, pk=order_id)
+
+    # select_related fetches every line's Product and Supplier in one query instead of one per line.
+    order_lines = order.orderdetail_set.select_related("product__supplier")
+
+    can_cancel_order = order.order_date == timezone.now().date() and not order_access_denied(
+        request, order
+    )
+
+    context = {
+        "order": order,
+        "order_lines": order_lines,
+        "can_cancel_order": can_cancel_order,
+    }
+    return render(request, "djtraders/orders/order_detail.html", context)
+
+
+def order_delete(request, order_id):
+    """
+    Cancels a placed order with a real DELETE (OrderDetail's CASCADE removes its lines), but only on the day it was
+    placed. Open to the order's own customer or an employee; any other way here is redirected back.
+    """
+    order = get_object_or_404(Order, pk=order_id)
+
+    if order_access_denied(request, order):
+        return redirect("djtraders:home")
 
     if request.method != "POST":
-        return redirect("djtraders:order_build", customer_id=customer_id)
+        return redirect("djtraders:order_detail", order_id=order.order_id)
 
-    cart = request.session.get("cart")
-    if cart and cart.get("customer_id") == customer_id:
-        cart["lines"].pop(str(product_id), None)
-        request.session.modified = True
+    if order.order_date is None or order.order_date != timezone.now().date():
+        return redirect("djtraders:order_detail", order_id=order.order_id)
 
-    return redirect("djtraders:order_build", customer_id=customer_id)
+    customer_id = order.customer_id
+    order.delete()
 
-
-def order_clear_cart(request, customer_id):
-    """
-    Empties the cart without committing it, like order_remove_line but for every
-    line, with the same one-click, no-confirm convention.
-    """
-    if customer_access_denied(request, customer_id):
+    if customer_id:
         return redirect("djtraders:customer_detail", customer_id=customer_id)
-
-    if request.method != "POST":
-        return redirect("djtraders:order_build", customer_id=customer_id)
-
-    cart = request.session.get("cart")
-    if cart and cart.get("customer_id") == customer_id:
-        cart["lines"] = {}
-        request.session.modified = True
-
-    return redirect("djtraders:order_build", customer_id=customer_id)
+    return redirect("djtraders:home")
+# endregion

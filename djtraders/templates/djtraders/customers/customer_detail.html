@@ -3,10 +3,11 @@
     Bootstrap tab control. Each tab's content is a partial fetched by AJAX the
     first time the tab is shown (ActivatePageTabs and LoadPageTab, DjangoTraders.js):
       Dashboard     -> _customer_dashboard.html, the default tab
+      Recommendations -> _customer_recommendations.html
       Customer Info -> _customer_info.html
       Order History -> _customer_orders.html
-    "Back to Customers" is hidden for a logged-in customer, since customer_list
-    sends them straight back to this page.
+      Ask           -> _customer_assistant_tab.html, only when can_ask (an employee or the customer's own login)
+    "Back to Customers" is hidden for a logged-in customer, since customer_list sends them to this page.
 -->
 {% extends "common/base.html" %}
 {% block title %}{{ customer.company_name }}{% endblock %}
@@ -48,6 +49,19 @@
             </button>
         </li>
         <li class="nav-item" role="presentation">
+            <button class="nav-link dt-tab dt-tab-customer"
+                    id="recommendations-tab"
+                    type="button"
+                    role="tab"
+                    data-bs-toggle="tab"
+                    data-bs-target="#recommendations-pane"
+                    aria-controls="recommendations-pane"
+                    aria-selected="false"
+                    data-url="{% url 'djtraders:customer_recommendations' customer.customer_id %}">
+                <i class="fa-solid fa-thumbs-up dt-tab-icon me-1"></i> Recommendations
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
             <button class="nav-link dt-tab dt-tab-employee"
                     id="info-tab"
                     type="button"
@@ -73,12 +87,32 @@
                 <i class="fa-solid fa-clock-rotate-left dt-tab-icon me-1"></i> Order History
             </button>
         </li>
+        {% if can_ask %}
+            <li class="nav-item" role="presentation">
+                <button class="nav-link dt-tab dt-tab-supplier"
+                        id="ask-tab"
+                        type="button"
+                        role="tab"
+                        data-bs-toggle="tab"
+                        data-bs-target="#ask-pane"
+                        aria-controls="ask-pane"
+                        aria-selected="false"
+                        data-url="{% url 'djtraders:customer_ask' customer.customer_id %}">
+                    <i class="fa-solid fa-comments dt-tab-icon me-1"></i> Ask
+                </button>
+            </li>
+        {% endif %}
     </ul>
     <div class="tab-content">
         <div class="tab-pane fade show active"
              id="dashboard-pane"
              role="tabpanel"
              aria-labelledby="dashboard-tab"
+             tabindex="0"></div>
+        <div class="tab-pane fade"
+             id="recommendations-pane"
+             role="tabpanel"
+             aria-labelledby="recommendations-tab"
              tabindex="0"></div>
         <div class="tab-pane fade"
              id="info-pane"
@@ -90,6 +124,13 @@
              role="tabpanel"
              aria-labelledby="orders-tab"
              tabindex="0"></div>
+        {% if can_ask %}
+            <div class="tab-pane fade"
+                 id="ask-pane"
+                 role="tabpanel"
+                 aria-labelledby="ask-tab"
+                 tabindex="0"></div>
+        {% endif %}
     </div>
 {% endblock %}
 {% block scripts %}

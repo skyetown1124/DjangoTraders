@@ -1,16 +1,17 @@
 """
-The app's models, cleaned up from `manage.py inspectdb` (rev_engineer_models.py
-has the raw output). Every model is managed=False, because this app reads a
-database Django didn't create and must never migrate those tables. Names are
-singular, models are ordered so each is defined before anything that references
-it by bare class name, and every foreign key has a real on_delete (inspectdb
-defaults to DO_NOTHING).
+The app's models, cleaned up from `manage.py inspectdb`. Every model is managed=False:
+the tables already exist, so Django never migrates them.
 
-On top of that the models add computed @property values (e.g.
-Order.order_total), search() classmethods that back the list pages,
-authenticate() classmethods for the hand-rolled logins (no django.contrib.auth),
-and, for the dashboards, methods that return Plotly charts built with the
-helpers in charts.py.
+Beyond the columns, the models hold computed @property values, the search() and
+authenticate() classmethods, and the methods that build the dashboard charts with the
+helpers in charts.py. Inside each model the code sits in foldable regions: Fields,
+Relationships, Properties and Methods.
+
+The Assignment 3 dashboard methods sit in an "Assignment 3 additions" region at the end
+of Customer, Employee and Supplier, and the helpers they share (data_horizon, the
+BUY_AGAIN_* settings, buy_again_rows) sit in a region before Category. data_horizon is
+the last date the order data covers, so "this year so far" is measured to that date
+rather than to today.
 """
 
 import calendar
@@ -22,9 +23,12 @@ from django.db import models
 from django.db.models import Count, ExpressionWrapper, F, FloatField, Max, Sum
 from django.utils import timezone
 
+from . import ml
 from .charts import (
     CHART_COLORS,
     TEAM_COLOR,
+    TREND_COLORS,
+    TREND_NAMES,
     bar_figure,
     category_charts,
     figure_html,
@@ -38,12 +42,7 @@ from .charts import (
 )
 
 
-# ==========================================================================
-# Assignment 3 -- numbers shared by the customer and supplier dashboards.
-# The chart drawing lives in charts.py; these helpers work out the figures
-# the summary tiles print.
-# ==========================================================================
-
+# region Assignment 3 helpers (ported from the finished Assignment 3)
 def data_horizon():
     """
     The last date the order data covers: the latest placed order's date, or
@@ -76,8 +75,14 @@ def data_horizon():
 #     discount) of the customer's orders of that product.
 # endregion
 BUY_AGAIN_MIN_ORDERS = 3
+
+
 BUY_AGAIN_OVERDUE_RATIO = 1.5
+
+
 BUY_AGAIN_STATUSES = ("Overdue", "Due", "Not yet")
+
+
 # Show Top choices for both Extra Credit 2 cards: the lists are short, so 3 / 5 / All (All by default).
 BUY_AGAIN_TOP_CHOICES = (("3", "3"), ("5", "5"), ("all", "All"))
 
@@ -209,23 +214,25 @@ def _dashboard_summary(frame):
         "days_since_last": (timezone.localdate() - last_order).days,
         "order_years": int(frame["year"].nunique()),
     }
+# endregion
 
 
 class Category(models.Model):
-    """A product category. Defined before Product so Product.category can use the bare class name."""
+    """A product category. Defined before Product, which refers to it by bare class name."""
     category_id = models.SmallIntegerField(primary_key=True)
     category_name = models.CharField(max_length=15)
     description = models.TextField(blank=True, null=True)
     picture = models.BinaryField(blank=True, null=True)
 
     class Meta:
-        """Meta configures the table, not a column. managed=False: the table exists, so Django must not migrate it. db_table: its real name."""
         managed = False
         db_table = 'categories'
 
 
 class Customer(models.Model):
-    """A DjangoTraders customer. No foreign keys, so no on_delete concerns."""
+    """A DjangoTraders customer."""
+
+    # region Fields
     customer_id = models.CharField(primary_key=True, max_length=5)
     company_name = models.CharField(max_length=40)
     contact_name = models.CharField(max_length=30, blank=True, null=True)
@@ -237,26 +244,75 @@ class Customer(models.Model):
     country = models.CharField(max_length=15, blank=True, null=True)
     phone = models.CharField(max_length=24, blank=True, null=True)
     fax = models.CharField(max_length=24, blank=True, null=True)
-    password = models.CharField(db_column='Password', max_length=64, blank=True, null=True)  # Field name made lowercase.
+    password = models.CharField(db_column='Password', max_length=64, blank=True, null=True)
     inactive_date = models.DateField(blank=True, null=True)
+    # endregion
 
+    # region Properties
     @property
     def formatted_address(self):
         """This customer's address fields joined into one line, blanks skipped."""
         parts = [self.address, self.city, self.region, self.postal_code, self.country]
         return ", ".join(part for part in parts if part)
-
-    # region [WHY] charts built from a DataFrame
-    # Each *_plot method pulls this customer's placed order lines into a DataFrame
-    # (_order_lines_frame), groups and sums them with pandas, and hands the result to
-    # bar_figure, which returns chart HTML a template prints with |safe.
     # endregion
+
+    # region Methods
+    @classmethod
+    def search(cls, company_name="", contact_name="", contact_title="", city="", country=""):
+        """
+        Filters customers by any combination of the five search fields (all customers when
+        none is given). Company and contact name match by substring, the rest exactly.
+        """
+        queryset = cls.objects.order_by("company_name")
+        if company_name:
+            queryset = queryset.filter(company_name__icontains=company_name)
+        if contact_name:
+            queryset = queryset.filter(contact_name__icontains=contact_name)
+        if contact_title:
+            queryset = queryset.filter(contact_title=contact_title)
+        if city:
+            queryset = queryset.filter(city=city)
+        if country:
+            queryset = queryset.filter(country=country)
+        return queryset
+
+    @classmethod
+    def authenticate(cls, customer_id, password):
+        """Returns the Customer when the ID and the password column match, otherwise None."""
+        customer = cls.objects.filter(pk=customer_id).first()
+        if customer is None:
+            return None
+        if customer.password != password:
+            return None
+        return customer
+
+    @classmethod
+    def generate_customer_id(cls, company_name):
+        """
+        Builds a new 5-letter customer_id from a company name ("Alfreds Futterkiste" ->
+        ALFKI). If that ID is taken, a trailing counter replaces its last letters (ALFK1, ALFK2).
+        """
+        letters = "".join(char for char in company_name.upper() if char.isalpha())
+        base = (letters + "XXXXX")[:5]
+
+        if not cls.objects.filter(pk=base).exists():
+            return base
+
+        # base alone is taken: replace its trailing characters with a counter.
+        suffix = 1
+        while suffix < 100_000:
+            digits = str(suffix)
+            candidate = base[: 5 - len(digits)] + digits
+            if not cls.objects.filter(pk=candidate).exists():
+                return candidate
+            suffix += 1
+
+        # Practically unreachable for a dataset this size.
+        raise ValueError(f"Could not generate a unique customer_id from {company_name!r}")
+
+    # region Charts
     def _order_lines_frame(self):
-        """
-        Every line on this customer's placed orders as a DataFrame (see
-        lines_frame in charts.py). An order with no order_date is an unplaced
-        cart and is left out.
-        """
+        """Every line on this customer's placed orders, as a DataFrame (see lines_frame in charts.py)."""
         return lines_frame(OrderDetail.objects.filter(
             order__customer=self, order__order_date__isnull=False
         ))
@@ -266,30 +322,88 @@ class Customer(models.Model):
         years = self.order_set.filter(order_date__isnull=False).dates("order_date", "year")
         return sorted((d.year for d in years), reverse=True)
 
-    def annual_orders_plot(self):
-        """Bar chart of this customer's total revenue for each year."""
+    def annual_orders_plot(self, trend="year"):
+        """
+        Bar chart of this customer's total revenue for each year. trend picks the dashed line: "year" is a
+        straight line through the yearly bars; "line", "forest" and "average" add up that ml.py method's
+        twelve monthly values for each year (fitted to the whole monthly history), and "compare" draws all three.
+        A year that is only partly over, or has no orders for some months, still gets twelve months of line.
+        """
         frame = self._order_lines_frame()
         if frame.empty:
             return None
         annual = frame.groupby("year", as_index=False)["revenue"].sum()
+        years = list(annual["year"])
         annual["year"] = annual["year"].astype(str)
+        trends = None
+        if trend != "year":
+            months = [pd.Timestamp(year, m, 1) for year in years for m in range(1, 13)]
+            methods = ml.FORECAST_METHODS if trend == "compare" else [trend]
+            trends = []
+            for method in methods:
+                values = ml.trend_line(frame, months, method)
+                if values is not None:
+                    yearly = [sum(values[i * 12:(i + 1) * 12]) for i in range(len(years))]
+                    trends.append((TREND_NAMES[method], yearly, TREND_COLORS[method]))
         return bar_figure(
             annual, "year", "revenue", "Revenue by year",
-            {"year": "Year", "revenue": "Revenue ($)"},
+            {"year": "Year", "revenue": "Revenue ($)"}, trends=trends or None,
         )
 
-    def orders_placed_plot(self, year):
+    def orders_placed_plot(self, year, trend="year"):
         """
-        Bar chart of this customer's revenue for each month of one year (what the
-        dashboard's year dropdown loads), or None when that year has no placed
-        orders. All twelve months are on the chart, $0 for a month with no orders.
+        Bar chart of this customer's revenue for each month of one year, or None when that
+        year has no placed orders. Reindexing to months 1-12 keeps an empty month at $0.
+        trend picks the dashed line: "year" is a straight line through this year's twelve bars;
+        "line", "forest" and "average" draw that ml.py method fitted to the customer's whole
+        history (months after the last order are its forecast), and "compare" draws all three.
+        """
+        history = self._order_lines_frame()
+        if trend == "year":
+            # Assignment 3: all twelve months, hover with order counts, and a trend that stops at the last date
+            # the data covers (data_horizon), so a year in progress is not judged on empty months.
+            return monthly_chart(history, year, data_horizon())
+        frame = history[history["year"] == year]
+        if frame.empty:
+            return None
+        monthly = (
+            frame.groupby("month")["revenue"].sum()
+            .reindex(range(1, 13), fill_value=0)
+            .reset_index()
+        )
+        months = [pd.Timestamp(year, m, 1) for m in monthly["month"]]
+        monthly["month"] = [calendar.month_abbr[m] for m in monthly["month"]]
+        trends = None
+        if trend != "year":
+            methods = ml.FORECAST_METHODS if trend == "compare" else [trend]
+            trends = []
+            for method in methods:
+                values = ml.trend_line(history, months, method)
+                if values is not None:
+                    trends.append((TREND_NAMES[method], values, TREND_COLORS[method]))
+        return bar_figure(
+            monthly, "month", "revenue", f"Revenue by month, {year}",
+            {"month": "Month", "revenue": "Revenue ($)"}, trends=trends or None,
+        )
+    # endregion
+    # endregion
 
-        Assignment 3: now drawn by monthly_chart (charts.py), the same helper as
-        the supplier's monthly chart, so in the year the data ends the trend
-        line stops at the last month on record instead of diving through the
-        months that have not happened yet, and hovering a bar shows its orders.
-        """
-        return monthly_chart(self._order_lines_frame(), year, data_horizon())
+    class Meta:
+        managed = False
+        db_table = 'customers'
+
+
+    # region Assignment 3 additions (ported from the finished Assignment 3)
+    # Class settings the Assignment 3 methods below use.
+    # region [WHY] Additional feature A -- "Am I on pace with last year?"
+    # Not part of the assignment. The Total Revenue tile gives one
+    # year-to-date number; this card shows the whole path: the running total
+    # month by month for the chosen year beside the year before, so a
+    # customer can see when they pulled ahead or fell behind. The current
+    # year stops at the last day the data covers (data_horizon), and the
+    # headline compares both years at that same point.
+    # endregion
+    PACE_MEASURES = {"revenue": "Revenue", "units": "Units", "orders": "Orders"}
 
     # region [WHY] Assignment 3, Requirement 2 -- the customer dashboard
     # Every method below starts from _order_lines_frame(), which is filtered to
@@ -317,16 +431,6 @@ class Customer(models.Model):
             top_products_chart(frame, "revenue", top, year),
             top_products_chart(frame, "quantity", top, year),
         )
-
-    # region [WHY] Additional feature A -- "Am I on pace with last year?"
-    # Not part of the assignment. The Total Revenue tile gives one
-    # year-to-date number; this card shows the whole path: the running total
-    # month by month for the chosen year beside the year before, so a
-    # customer can see when they pulled ahead or fell behind. The current
-    # year stops at the last day the data covers (data_horizon), and the
-    # headline compares both years at that same point.
-    # endregion
-    PACE_MEASURES = {"revenue": "Revenue", "units": "Units", "orders": "Orders"}
 
     def pace_comparison(self, year, measure="revenue"):
         """
@@ -413,71 +517,6 @@ class Customer(models.Model):
         figure.update_yaxes(rangemode="tozero", tickprefix="$" if money else "")
         return figure_html(figure), pace
 
-    @classmethod
-    def search(cls, company_name="", contact_name="", contact_title="", city="", country=""):
-        """
-        Filters customers by any combination of company name, contact name,
-        contact title, city and country (every customer when none are given), for
-        customer_list's search form. A @classmethod because it builds a new
-        queryset from the class (cls) rather than acting on one Customer. The two
-        free-text fields use "icontains" (case-insensitive substring); the others
-        come from dropdowns, so they match exactly.
-        """
-        queryset = cls.objects.order_by("company_name")
-        if company_name:
-            queryset = queryset.filter(company_name__icontains=company_name)
-        if contact_name:
-            queryset = queryset.filter(contact_name__icontains=contact_name)
-        if contact_title:
-            queryset = queryset.filter(contact_title=contact_title)
-        if city:
-            queryset = queryset.filter(city=city)
-        if country:
-            queryset = queryset.filter(country=country)
-        return queryset
-
-    @classmethod
-    def authenticate(cls, customer_id, password):
-        """
-        Checks a login: the customer with this ID, and a direct compare of the
-        password column (unlike Employee, which has no password column). Returns
-        the Customer on success, None otherwise.
-        """
-        customer = cls.objects.filter(pk=customer_id).first()
-        if customer is None:
-            return None
-        if customer.password != password:
-            return None
-        return customer
-
-    @classmethod
-    def generate_customer_id(cls, company_name):
-        """
-        Builds a new, unique 5-letter customer_id from a company name, in the
-        existing style ("Alfreds Futterkiste" -> ALFKI). Called by
-        customer_create after the form validates; a customer never types an ID.
-        It takes the name's first five letters (padded with "X"), and if that ID is
-        taken, swaps in a trailing counter (ALFK1, ALFK2, ...). The primary key's own
-        uniqueness is the final guarantee; the loop just avoids a rejected insert.
-        """
-        letters = "".join(char for char in company_name.upper() if char.isalpha())
-        base = (letters + "XXXXX")[:5]
-
-        if not cls.objects.filter(pk=base).exists():
-            return base
-
-        # base alone is taken: replace its trailing characters with a counter.
-        suffix = 1
-        while suffix < 100_000:
-            digits = str(suffix)
-            candidate = base[: 5 - len(digits)] + digits
-            if not cls.objects.filter(pk=candidate).exists():
-                return candidate
-            suffix += 1
-
-        # Practically unreachable for a dataset this size.
-        raise ValueError(f"Could not generate a unique customer_id from {company_name!r}")
-
     # region [WHY] Extra Credit 2 -- "Buy It Again"
     # For one customer: every product still on sale that they bought on at
     # least BUY_AGAIN_MIN_ORDERS orders, the median gap in days between those
@@ -494,14 +533,13 @@ class Customer(models.Model):
         """
         lines = OrderDetail.objects.filter(order__customer=self)
         return buy_again_rows(lines, data_horizon()).get(self.customer_id, [])
-
-    class Meta:
-        managed = False
-        db_table = 'customers'
+    # endregion
 
 
 class Employee(models.Model):
     """A DjangoTraders employee. Has a self-referencing FK for its manager (reports_to)."""
+
+    # region Fields
     employee_id = models.SmallIntegerField(primary_key=True)
     last_name = models.CharField(max_length=20)
     first_name = models.CharField(max_length=10)
@@ -519,14 +557,14 @@ class Employee(models.Model):
     photo = models.BinaryField(blank=True, null=True)
     notes = models.TextField(blank=True, null=True)
     photo_path = models.CharField(max_length=255, blank=True, null=True)
-    # region [CONCEPT] self-referencing FK (reports_to)
-    # FK to Employee itself, for the manager hierarchy: gives us
-    # employee.reports_to.first_name (up to the manager) and
-    # employee.employee_set.all() (down to their reports).
-    # SET_NULL so deleting a manager just clears the link, not their reports.
     # endregion
-    reports_to = models.ForeignKey('self', models.SET_NULL, db_column='reports_to', blank=True, null=True)
 
+    # region Relationships
+    # The manager: a foreign key to Employee itself. SET_NULL, so deleting a manager only clears the link.
+    reports_to = models.ForeignKey('self', models.SET_NULL, db_column='reports_to', blank=True, null=True)
+    # endregion
+
+    # region Properties
     @property
     def formatted_address(self):
         """This employee's address fields joined into one line, blanks skipped."""
@@ -535,13 +573,12 @@ class Employee(models.Model):
 
     @property
     def is_manager(self):
-        """
-        True when at least one employee reports to this one. A manager may open
-        any employee's page; employee_set is the reverse side of reports_to
-        (every employee whose manager is this one).
-        """
+        """True when at least one employee reports to this one (a manager may open any employee's page)."""
         return self.employee_set.exists()
+    # endregion
 
+    # region Methods
+    # region Revenue charts
     def _order_lines_frame(self):
         """Every line on the placed orders this employee handled, as a DataFrame (see lines_frame in charts.py)."""
         return lines_frame(OrderDetail.objects.filter(
@@ -557,18 +594,9 @@ class Employee(models.Model):
 
     def revenue_over_time(self, level="year", year=None, height=360):
         """
-        The dashboard's revenue-over-time chart, as chart HTML (None when this
-        employee has no orders). Each bar's hover shows the period, its revenue
-        and its number of orders.
-
-        level "year": one bar per year (year is ignored).
-        level "month" with a year: the twelve months of that year, as a line chart.
-        level "month" with year=None: every month from the first order to the last,
-        across all years, as a line chart, so it reads as revenue over time.
-
-        Orders are distinct orders. Months with no orders are filled in with zero
-        (reindex over a full period range), so a quiet month shows as an empty
-        slot instead of vanishing.
+        The Revenue Over Time chart as HTML, or None when this employee has no orders. Level
+        "year" draws one bar per year; level "month" draws a line of months, for one year or
+        (year=None) for every month from the first order to the last. Empty months are filled with zero.
         """
         frame = self._order_lines_frame()
         if frame.empty:
@@ -607,11 +635,8 @@ class Employee(models.Model):
 
     def period_detail(self, key):
         """
-        What the Details modal shows for one period of this employee's orders: key
-        is "1997" (a year) or "1997-03" (a month). Returns a dict with label,
-        revenue, orders and products (the five products with the most revenue in
-        that period, each with units and revenue). For a whole year it also returns
-        months_plot, that year's revenue by month; for a single month it is None.
+        What the Details modal shows for one period: key is "1997" or "1997-03". Returns a dict
+        with label, revenue, orders, the five top products and, for a whole year, months_plot.
         The view has already checked that key is a real period.
         """
         year, _, month = key.partition("-")
@@ -638,18 +663,122 @@ class Employee(models.Model):
             "months_plot": months_plot,
         }
 
+    def customer_revenue_plot(self, top=10, kind="bar"):
+        """
+        Revenue on this employee's orders by customer, as kind "bar", "column" or "pie". top
+        keeps the biggest customers (None keeps all); bars carry their dollars and their
+        percent of this employee's total revenue.
+        """
+        frame = self._order_lines_frame()
+        if frame.empty:
+            return None
+        by_customer = (
+            frame.groupby("customer_name", as_index=False)["revenue"].sum()
+            .sort_values("revenue")
+        )
+        total = by_customer["revenue"].sum()
+        if kind == "pie":
+            slices = top_with_other(by_customer, "customer_name", "revenue", min(top or 10, 10))
+            return pie_figure(slices, "customer_name", "revenue", "Share of revenue by customer",
+                              color_names=frame["customer_name"])
+        if top:
+            by_customer = by_customer.tail(top)
+        # Horizontal bars list the largest at the top; columns run largest first, left to right.
+        horizontal = kind != "column"
+        if not horizontal:
+            by_customer = by_customer.iloc[::-1]
+        text = [f"${row.revenue:,.0f} ({row.revenue / total * 100:.1f}%)" for row in by_customer.itertuples()]
+        # Same sizing rule as revenue_breakdown_plot, so the two charts sharing a dashboard row match.
+        per_bar = 32 if len(by_customer) <= 12 else 24
+        return bar_figure(
+            by_customer, "customer_name", "revenue",
+            f"Top {top} customers by revenue" if top else "Revenue by customer",
+            {"customer_name": "Customer", "revenue": "Revenue ($)"},
+            color_names=frame["customer_name"], horizontal=horizontal,
+            height=max(420, per_bar * len(by_customer) + 100) if horizontal else 420, trend=False, text=text,
+        )
+
+    # The "Revenue by" choices: key -> (word for chart titles, OrderDetail field to group on).
+    BREAKDOWNS = {
+        "supplier": ("supplier", "product__supplier__company_name"),
+        "product": ("product", "product__product_name"),
+        "category": ("category", "product__category__category_name"),
+    }
+
+    def revenue_breakdown_plot(self, by="supplier", all_orders=False, top=None, kind="bar"):
+        """
+        Bar, column or pie chart of revenue by supplier, product or category (by). A manager
+        (all_orders=True) sees each group's revenue across every order; anyone else sees only
+        the share of each group's revenue that came from their own orders, never the group's
+        total. top keeps the largest N groups. A pie is for managers only, since an employee's
+        shares do not add up to a whole.
+        """
+        word, field = self.BREAKDOWNS[by]
+        placed = OrderDetail.objects.filter(order__order_date__isnull=False)
+        revenue = Sum(Supplier._line_revenue())
+
+        def revenue_by_group(lines):
+            rows = lines.values(group_name=F(field)).annotate(revenue=revenue)
+            frame = pd.DataFrame(list(rows))
+            if frame.empty:
+                return frame
+            frame["group_name"] = frame["group_name"].fillna(f"Unknown {word}")
+            return frame.groupby("group_name", as_index=False)["revenue"].sum()
+
+        totals = revenue_by_group(placed)
+        if totals.empty:
+            return None
+
+        if all_orders:
+            chart_data = totals.copy()
+            chart_data["percent"] = chart_data["revenue"] / chart_data["revenue"].sum() * 100
+            chart_data = chart_data.sort_values("revenue", ascending=False)
+            value, title = "revenue", f"Revenue by {word} (all orders)"
+            labels = {"group_name": word.capitalize(), "revenue": "Revenue ($)"}
+        else:
+            mine = revenue_by_group(placed.filter(order__employee=self))
+            chart_data = totals.merge(mine, on="group_name", how="left", suffixes=("_all", "_mine"))
+            chart_data["revenue_mine"] = chart_data["revenue_mine"].fillna(0)
+            chart_data = chart_data[chart_data["revenue_all"] > 0]
+            chart_data["share"] = chart_data["revenue_mine"] / chart_data["revenue_all"] * 100
+            chart_data["percent"] = chart_data["share"]
+            chart_data = chart_data.sort_values("share", ascending=False)
+            value, title = "share", f"Your share of each {word}'s revenue (%)"
+            labels = {"group_name": word.capitalize(), "share": f"Share of {word} revenue (%)"}
+
+        if kind == "pie" and all_orders:
+            slices = top_with_other(chart_data, "group_name", "revenue", min(top or 10, 10))
+            return pie_figure(slices, "group_name", "revenue", f"Share of revenue by {word}",
+                              color_names=totals["group_name"])
+
+        if top:
+            chart_data = chart_data.head(top)
+            title = f"{title} -- top {top}"
+        # Plotly draws the first horizontal bar at the bottom, so flip to put the largest on top.
+        horizontal = kind != "column"
+        if horizontal:
+            chart_data = chart_data.iloc[::-1]
+
+        if all_orders:
+            text = [f"${row.revenue:,.0f} ({row.percent:.1f}%)" for row in chart_data.itertuples()]
+        else:
+            text = [f"{row.percent:.1f}%" for row in chart_data.itertuples()]
+
+        per_bar = 32 if len(chart_data) <= 12 else 24
+        return bar_figure(
+            chart_data, "group_name", value, title, labels,
+            color_names=totals["group_name"], horizontal=horizontal,
+            height=max(420, per_bar * len(chart_data) + 100) if horizontal else 420, trend=False, text=text,
+        )
+    # endregion
+
+    # region Team performance
     @classmethod
     def _performance_frame(cls):
         """
-        One row per employee who handled at least one placed order:
-        revenue, orders (distinct orders), customers (distinct customers),
-        average_order, revenue_per_customer, share (percent of all company
-        revenue), and a rank for each measure (revenue_rank, orders_rank,
-        average_order_rank, customers_rank, revenue_per_customer_rank;
-        1 = best, ties share a rank). The database does the grouping with
-        values()/annotate(); pandas adds the derived columns. Sorted by
-        revenue_rank. The base for performance(), team_comparison() and
-        leaderboard().
+        One row per employee with placed orders: revenue, orders, customers, average_order,
+        revenue_per_customer and share, plus a rank for each measure (1 = best, ties share a
+        rank). The base for performance(), team_comparison() and leaderboard().
         """
         rows = (
             OrderDetail.objects.filter(order__order_date__isnull=False)
@@ -673,15 +802,9 @@ class Employee(models.Model):
 
     def performance(self):
         """
-        This employee compared with the other employees, for the
-        dashboard's summary tiles: a dict with their revenue, orders,
-        average_order, share of company revenue, revenue_rank and
-        orders_rank, employee_count (how many employees have orders),
-        colleagues_behind, team_share (an even split, 100 / employee_count),
-        team_average_order (the mean of the employees' average orders, the same
-        figure the "vs. the team" table shows) and
-        average_order_diff (percent above or below that team figure).
-        Returns None when this employee has no placed orders.
+        This employee against the other employees, for the dashboard tiles: revenue, orders,
+        average_order, share, the two ranks, and how the average order compares with the
+        team's. Returns None when this employee has no placed orders.
         """
         frame = self._performance_frame()
         if frame.empty:
@@ -715,12 +838,9 @@ class Employee(models.Model):
 
     def team_comparison(self):
         """
-        This employee against the team on the three TEAM_MEASURES, as a list of
-        dicts for the dashboard's comparison table and chart: measure, label, kind
-        ("money" or "count", for formatting), you, team_average (the mean across
-        employees), vs_average (you as a percent above or below that average), best
-        (the highest employee, nameless), rank and employee_count.
-        Returns [] when this employee has no placed orders.
+        This employee against the team on each of TEAM_MEASURES, as a list of dicts for the
+        comparison table and chart (you, team_average, vs_average, best, rank). Returns []
+        when this employee has no placed orders.
         """
         frame = self._performance_frame()
         mine = frame[frame["employee_key"] == self.employee_id] if not frame.empty else frame
@@ -745,10 +865,8 @@ class Employee(models.Model):
 
     def team_comparison_plot(self, measure="revenue", you_label="You"):
         """
-        Bar chart for one measure (a TEAM_MEASURES key): this employee, the team
-        average and the best employee, in real units. The best bar is nameless.
-        This one is built with Plotly's graph_objects (go) rather than Express, so
-        each bar is added by hand. Returns None when there is nothing to compare.
+        Bar chart of this employee, the team average and the best employee for one measure (a
+        TEAM_MEASURES key), or None. Built with Plotly's graph_objects (go), so each bar is added by hand.
         """
         row = next((r for r in self.team_comparison() if r["measure"] == measure), None)
         if row is None:
@@ -770,6 +888,58 @@ class Employee(models.Model):
         )
         figure.update_yaxes(range=[0, max(values) * 1.25])
         return figure_html(figure)
+
+    def leaderboard(self):
+        """
+        Every employee ranked by revenue, as dicts for the manager-only leaderboard. It names
+        everyone, so the view calls it only for a manager; others get team_comparison().
+        """
+        frame = self._performance_frame()
+        if frame.empty:
+            return []
+        names = {e.employee_id: f"{e.first_name} {e.last_name}" for e in Employee.objects.all()}
+        return [
+            {
+                "rank": int(row.revenue_rank),
+                "name": names.get(row.employee_key, "Unknown"),
+                "orders": row.orders,
+                "revenue": row.revenue,
+                "average_order": row.average_order,
+                "share": row.share,
+                "is_self": row.employee_key == self.employee_id,
+            }
+            for row in frame.itertuples()
+        ]
+    # endregion
+
+    # region Login
+    @classmethod
+    def authenticate(cls, employee_id, password):
+        """
+        Checks the login form: the password is the year of the employee's birth_date
+        (1985-03-12 -> "1985"). Returns the Employee, or None when anything does not match.
+        """
+        employee = cls.objects.filter(pk=employee_id).first()
+        if employee is None or employee.birth_date is None:
+            return None
+        if str(employee.birth_date.year) != password:
+            return None
+        return employee
+    # endregion
+    # endregion
+
+    class Meta:
+        managed = False
+        db_table = 'employees'
+
+
+    # region Assignment 3 additions (ported from the finished Assignment 3)
+    # Class settings the Assignment 3 methods below use.
+    # Stretch: a product only counts when it has some volume, so one tiny
+    # order cannot make a product look "far above" or "far below".
+    OUTLIER_MIN_ORDERS = 5
+
+    OUTLIER_RATIO = 1.5
 
     # region [WHY] Assignment 3, Requirement 1 -- category mix vs. the team
     # The team side is ONE combined figure per category: every employee's
@@ -851,11 +1021,6 @@ class Employee(models.Model):
         figure.update_xaxes(type="category")
         return figure_html(figure)
 
-    # Stretch: a product only counts when it has some volume, so one tiny
-    # order cannot make a product look "far above" or "far below".
-    OUTLIER_MIN_ORDERS = 5
-    OUTLIER_RATIO = 1.5
-
     def product_share_outliers(self, limit=5):
         """
         Requirement 1 stretch: products where this employee's share of the
@@ -892,177 +1057,6 @@ class Employee(models.Model):
             return [{"product": r.product_name, "share": r.share, "gap": r.gap} for r in part.itertuples()]
 
         return {"overall": overall, "above": rows(above), "below": rows(below)}
-
-    def leaderboard(self):
-        """
-        Every employee ranked by revenue, as a list of dicts for the
-        manager-only leaderboard table: rank, name, orders, revenue,
-        average_order, share, is_self (True on this page's employee).
-        Names and dollars for every employee, so the view only calls
-        this for a manager; everyone else gets team_comparison(), which
-        shows averages and a nameless best instead of other people.
-        """
-        frame = self._performance_frame()
-        if frame.empty:
-            return []
-        names = {e.employee_id: f"{e.first_name} {e.last_name}" for e in Employee.objects.all()}
-        return [
-            {
-                "rank": int(row.revenue_rank),
-                "name": names.get(row.employee_key, "Unknown"),
-                "orders": row.orders,
-                "revenue": row.revenue,
-                "average_order": row.average_order,
-                "share": row.share,
-                "is_self": row.employee_key == self.employee_id,
-            }
-            for row in frame.itertuples()
-        ]
-
-    def customer_revenue_plot(self, top=10, kind="bar"):
-        """
-        Revenue on this employee's orders by customer, as kind="bar" (horizontal bars,
-        largest at the top; the default), "column" (vertical bars, largest first) or
-        "pie". top=10 keeps the ten biggest customers and top=None charts every
-        customer; each bar is labeled with its dollars and the percentage of this
-        employee's total revenue (all customers, not just the ones charted). A pie
-        shows each customer's share, the largest ten at most plus the rest as "Other".
-        """
-        frame = self._order_lines_frame()
-        if frame.empty:
-            return None
-        by_customer = (
-            frame.groupby("customer_name", as_index=False)["revenue"].sum()
-            .sort_values("revenue")
-        )
-        total = by_customer["revenue"].sum()
-        if kind == "pie":
-            slices = top_with_other(by_customer, "customer_name", "revenue", min(top or 10, 10))
-            return pie_figure(slices, "customer_name", "revenue", "Share of revenue by customer",
-                              color_names=frame["customer_name"])
-        if top:
-            by_customer = by_customer.tail(top)
-        # Horizontal bars list the largest at the top; columns run largest first, left to right.
-        horizontal = kind != "column"
-        if not horizontal:
-            by_customer = by_customer.iloc[::-1]
-        text = [f"${row.revenue:,.0f} ({row.revenue / total * 100:.1f}%)" for row in by_customer.itertuples()]
-        # Same sizing rule as revenue_breakdown_plot, so the two charts sharing a dashboard row match.
-        per_bar = 32 if len(by_customer) <= 12 else 24
-        return bar_figure(
-            by_customer, "customer_name", "revenue",
-            f"Top {top} customers by revenue" if top else "Revenue by customer",
-            {"customer_name": "Customer", "revenue": "Revenue ($)"},
-            color_names=frame["customer_name"], horizontal=horizontal,
-            height=max(420, per_bar * len(by_customer) + 100) if horizontal else 420, trend=False, text=text,
-        )
-
-    # What the dashboard's "Revenue by" dropdown can group by: the key, the
-    # singular word used in chart titles, and the OrderDetail field to group on.
-    BREAKDOWNS = {
-        "supplier": ("supplier", "product__supplier__company_name"),
-        "product": ("product", "product__product_name"),
-        "category": ("category", "product__category__category_name"),
-    }
-
-    def revenue_breakdown_plot(self, by="supplier", all_orders=False, top=None, kind="bar"):
-        """
-        Horizontal bar chart of revenue by supplier, product or category
-        (by = "supplier", "product" or "category"), largest at the top. What it
-        shows depends on who is looking (the view passes
-        all_orders=viewer.is_manager):
-
-        all_orders=True (a manager): each group's revenue across every placed
-        order, labeled with its dollars and its percentage of all revenue.
-
-        all_orders=False (anyone else): the share of each group's revenue that came
-        from this employee's own orders, as a percentage. Only the percentage is
-        charted, never the group's total, so an employee sees what they brought in
-        without seeing what the group earns overall.
-
-        top limits the chart to the largest N bars; None shows every group. Colors
-        come from the full list of groups, so a group keeps its color whichever top
-        is chosen. The rows are grouped in the database with values()/annotate().
-
-        kind is "bar" (horizontal, the default), "column" (vertical) or "pie". A pie is
-        for a manager only, because an employee's bars are shares of different totals
-        that don't add up to a whole; it shows each group's share of all revenue, the
-        largest ten at most plus the rest as "Other".
-        """
-        word, field = self.BREAKDOWNS[by]
-        placed = OrderDetail.objects.filter(order__order_date__isnull=False)
-        revenue = Sum(Supplier._line_revenue())
-
-        def revenue_by_group(lines):
-            rows = lines.values(group_name=F(field)).annotate(revenue=revenue)
-            frame = pd.DataFrame(list(rows))
-            if frame.empty:
-                return frame
-            frame["group_name"] = frame["group_name"].fillna(f"Unknown {word}")
-            return frame.groupby("group_name", as_index=False)["revenue"].sum()
-
-        totals = revenue_by_group(placed)
-        if totals.empty:
-            return None
-
-        if all_orders:
-            chart_data = totals.copy()
-            chart_data["percent"] = chart_data["revenue"] / chart_data["revenue"].sum() * 100
-            chart_data = chart_data.sort_values("revenue", ascending=False)
-            value, title = "revenue", f"Revenue by {word} (all orders)"
-            labels = {"group_name": word.capitalize(), "revenue": "Revenue ($)"}
-        else:
-            mine = revenue_by_group(placed.filter(order__employee=self))
-            chart_data = totals.merge(mine, on="group_name", how="left", suffixes=("_all", "_mine"))
-            chart_data["revenue_mine"] = chart_data["revenue_mine"].fillna(0)
-            chart_data = chart_data[chart_data["revenue_all"] > 0]
-            chart_data["share"] = chart_data["revenue_mine"] / chart_data["revenue_all"] * 100
-            chart_data["percent"] = chart_data["share"]
-            chart_data = chart_data.sort_values("share", ascending=False)
-            value, title = "share", f"Your share of each {word}'s revenue (%)"
-            labels = {"group_name": word.capitalize(), "share": f"Share of {word} revenue (%)"}
-
-        if kind == "pie" and all_orders:
-            slices = top_with_other(chart_data, "group_name", "revenue", min(top or 10, 10))
-            return pie_figure(slices, "group_name", "revenue", f"Share of revenue by {word}",
-                              color_names=totals["group_name"])
-
-        if top:
-            chart_data = chart_data.head(top)
-            title = f"{title} -- top {top}"
-        # Plotly draws the first horizontal bar at the bottom, so bars flip to put the largest
-        # on top; columns already run largest first, left to right.
-        horizontal = kind != "column"
-        if horizontal:
-            chart_data = chart_data.iloc[::-1]
-
-        if all_orders:
-            text = [f"${row.revenue:,.0f} ({row.percent:.1f}%)" for row in chart_data.itertuples()]
-        else:
-            text = [f"{row.percent:.1f}%" for row in chart_data.itertuples()]
-
-        per_bar = 32 if len(chart_data) <= 12 else 24
-        return bar_figure(
-            chart_data, "group_name", value, title, labels,
-            color_names=totals["group_name"], horizontal=horizontal,
-            height=max(420, per_bar * len(chart_data) + 100) if horizontal else 420, trend=False, text=text,
-        )
-
-    @classmethod
-    def authenticate(cls, employee_id, password):
-        """
-        Looks up the employee picked in the login form and checks their
-        password: the 4-digit year of their own birth_date, as a string
-        (e.g. birth_date of 1985-03-12 -> password "1985"). Returns the
-        matching Employee on success, or None if the employee_id doesn't
-        exist, has no birth_date on record, or the password is wrong.
-        """
-        employee = cls.objects.filter(pk=employee_id).first()
-        if employee is None or employee.birth_date is None:
-            return None
-        if str(employee.birth_date.year) != password:
-            return None
-        return employee
 
     # region [WHY] Extra Credit 2 -- the employee's "Buy It Again" call list
     # The same numbers as the customer's card (buy_again_rows), for every
@@ -1103,44 +1097,39 @@ class Employee(models.Model):
         ]
         rows.sort(key=lambda row: (-row["at_stake"], row["customer_name"], row["name"]))
         return rows, len(customer_ids)
-
-    class Meta:
-        managed = False
-        db_table = 'employees'
+    # endregion
 
 
 class OrderDetail(models.Model):
-    """
-    A single line item on an order (composite primary key: order_id + product_id).
-    """
+    """A line item on an order (composite primary key: order_id + product_id)."""
+
+    # region Fields
     # region [WARNING] order+product form the composite PK, not a separate id column
-    # order and product below are ordinary FKs, but they're ALSO the two
+    # order and product (see Relationships) are ordinary FKs, but they're ALSO the two
     # columns making up this table's primary key (CompositePrimaryKey, not
     # a separate id column) - a product can only appear once per order.
     # endregion
     pk = models.CompositePrimaryKey('order_id', 'product_id')
 
-    # FK to Order (order_detail.order.order_date, order.orderdetail_set.all()).
-    # CASCADE: a line item is meaningless without its order.
-    order = models.ForeignKey('Order', models.CASCADE)
-
-    # FK to Product (order_detail.product.product_name, product.orderdetail_set.all()).
-    # PROTECT: refuse to delete a product still on a historical order line.
-    product = models.ForeignKey('Product', models.PROTECT)
     unit_price = models.FloatField()
     quantity = models.SmallIntegerField()
     discount = models.FloatField()
+    # endregion
 
+    # region Relationships
+    # CASCADE: a line item is meaningless without its order.
+    order = models.ForeignKey('Order', models.CASCADE)
+
+    # PROTECT: a product still on a historical order line cannot be deleted.
+    product = models.ForeignKey('Product', models.PROTECT)
+    # endregion
+
+    # region Properties
     @property
     def line_total(self):
-        """
-        This line's own revenue: unit_price times quantity, minus the
-        discount fraction. A @property, not a field, since it's derived
-        from the three fields above rather than stored -- Order.order_total
-        sums this same property across every line instead of repeating
-        the formula.
-        """
+        """This line's revenue: unit_price times quantity, minus the discount fraction."""
         return self.unit_price * self.quantity * (1 - self.discount)
+    # endregion
 
     class Meta:
         managed = False
@@ -1149,15 +1138,14 @@ class OrderDetail(models.Model):
 
 class Order(models.Model):
     """
-    A customer order. The customer/employee/shipper links are all nullable, so
-    on_delete=SET_NULL keeps the order history intact even if one of those
-    related records is later removed.
+    A customer order. The customer, employee and shipper links are nullable with SET_NULL,
+    so order history survives when one of those records is removed.
     """
+
+    # region Fields
     # region [WHY] AutoField only for order_id
-    # SmallAutoField, unlike this app's other primary keys: order_id's
-    # database column is backed by a real auto-incrementing sequence, so
-    # the other models' IDs (category_id, etc.) aren't - they're fixed
-    # reference IDs the database won't generate for you.
+    # order_id is the one primary key backed by a database sequence, so it is a SmallAutoField;
+    # the other models' IDs are fixed reference values the database does not generate.
     # endregion
     order_id = models.SmallAutoField(primary_key=True)
     order_date = models.DateField(blank=True, null=True)
@@ -1170,20 +1158,21 @@ class Order(models.Model):
     ship_region = models.CharField(max_length=15, blank=True, null=True)
     ship_postal_code = models.CharField(max_length=10, blank=True, null=True)
     ship_country = models.CharField(max_length=15, blank=True, null=True)
+    # endregion
 
-    # FK to Customer (order.customer.company_name, customer.order_set.all()).
+    # region Relationships
     customer = models.ForeignKey(Customer, models.SET_NULL, blank=True, null=True)
 
-    # FK to Employee (order.employee.last_name, employee.order_set.all()).
     employee = models.ForeignKey(Employee, models.SET_NULL, blank=True, null=True)
 
-    # FK to Shipper, stored in a column named ship_via (db_column below) --
-    # that's the existing table's column name, not shipper_id.
+    # Stored in a column named ship_via, the existing table's column name, not shipper_id.
     ship_via = models.ForeignKey('Shipper', models.SET_NULL, db_column='ship_via', blank=True, null=True)
+    # endregion
 
+    # region Properties
     @property
     def order_total(self):
-        """This order's total: every line item's line_total (OrderDetail.line_total) added together."""
+        """This order's total: the line_total of every line item added together."""
         return sum(line.line_total for line in self.orderdetail_set.all())
 
     @property
@@ -1191,6 +1180,7 @@ class Order(models.Model):
         """This order's ship_* address fields joined into one line, blanks skipped."""
         parts = [self.ship_address, self.ship_city, self.ship_region, self.ship_postal_code, self.ship_country]
         return ", ".join(part for part in parts if part)
+    # endregion
 
     class Meta:
         managed = False
@@ -1198,10 +1188,9 @@ class Order(models.Model):
 
 
 class Product(models.Model):
-    """
-    A DjangoTraders product. Supplier and category are both nullable, so removing
-    either one just clears the link (SET_NULL) instead of touching the product.
-    """
+    """A DjangoTraders product. Supplier and category are nullable with SET_NULL."""
+
+    # region Fields
     product_id = models.SmallIntegerField(primary_key=True)
     product_name = models.CharField(max_length=40)
     quantity_per_unit = models.CharField(max_length=20, blank=True, null=True)
@@ -1211,26 +1200,38 @@ class Product(models.Model):
     reorder_level = models.SmallIntegerField(blank=True, null=True)
     discontinued = models.IntegerField()
     date_discontinued = models.DateField(blank=True, null=True)
+    # endregion
 
-    # FK to Supplier (product.supplier.company_name, supplier.product_set.all()).
+    # region Relationships
     supplier = models.ForeignKey('Supplier', models.SET_NULL, blank=True, null=True)
 
-    # FK to Category (product.category.category_name, category.product_set.all()).
     category = models.ForeignKey(Category, models.SET_NULL, blank=True, null=True)
+    # endregion
 
+    # region Properties
     @property
     def is_discontinued(self):
-        """discontinued is a plain 1/0 column; this maps it to a real bool. A @property is computed on each access, so it needs no migration."""
+        """True when the 1/0 discontinued column is 1."""
         return bool(self.discontinued)
 
+    @property
+    def total_revenue(self):
+        """Revenue from every order line this product appears on, line_total added together."""
+        return sum(line.line_total for line in self.orderdetail_set.all())
+
+    @property
+    def units_sold(self):
+        """Total quantity of this product sold, across every order line it appears on."""
+        return sum(line.quantity for line in self.orderdetail_set.all())
+    # endregion
+
+    # region Methods
     @classmethod
     def search(cls, product_name="", category_id="", show_all=False):
         """
-        Filters products by an optional name (case-insensitive substring) and
-        category (exact, since it comes from a dropdown), for product_list's search
-        form. Discontinued products are left out unless show_all is True; the
-        filter uses the raw 1/0 column, because the database can't filter on the
-        is_discontinued property.
+        Filters products by name (substring) and category (exact), leaving out discontinued
+        products unless show_all. It filters on the raw 1/0 column because the database
+        cannot filter on the is_discontinued property.
         """
         queryset = cls.objects.order_by("product_name")
         if product_name:
@@ -1243,16 +1244,7 @@ class Product(models.Model):
             queryset = queryset.filter(discontinued=0)
 
         return queryset
-
-    @property
-    def total_revenue(self):
-        """Total revenue from this product: every line it appears on, each line_total added together (orderdetail_set is the reverse side of OrderDetail.product)."""
-        return sum(line.line_total for line in self.orderdetail_set.all())
-
-    @property
-    def units_sold(self):
-        """Total quantity of this product sold, across every order line it appears on."""
-        return sum(line.quantity for line in self.orderdetail_set.all())
+    # endregion
 
     class Meta:
         managed = False
@@ -1260,7 +1252,7 @@ class Product(models.Model):
 
 
 class Shipper(models.Model):
-    """A shipping carrier. No foreign keys."""
+    """A shipping carrier."""
     shipper_id = models.SmallIntegerField(primary_key=True)
     company_name = models.CharField(max_length=40)
     phone = models.CharField(max_length=24, blank=True, null=True)
@@ -1271,7 +1263,9 @@ class Shipper(models.Model):
 
 
 class Supplier(models.Model):
-    """A product supplier. No foreign keys."""
+    """A product supplier."""
+
+    # region Fields
     supplier_id = models.SmallIntegerField(primary_key=True)
     company_name = models.CharField(max_length=40)
     contact_name = models.CharField(max_length=30, blank=True, null=True)
@@ -1284,17 +1278,27 @@ class Supplier(models.Model):
     phone = models.CharField(max_length=24, blank=True, null=True)
     fax = models.CharField(max_length=24, blank=True, null=True)
     homepage = models.TextField(blank=True, null=True)
+    # endregion
 
+    # region Properties
+    @property
+    def formatted_address(self):
+        """Address, city, region, postal_code, and country joined into one line (blank ones skipped)."""
+        parts = [self.address, self.city, self.region, self.postal_code, self.country]
+        return ", ".join(part for part in parts if part)
+    # endregion
+
+    # region Methods
+    # region Login
     # region [WHY] a fixed shared password for suppliers
-    # The suppliers table has no password column, and this app's tables are unmanaged,
-    # so there is nowhere to store one per supplier. Every supplier logs in with this
-    # one demo password. A real app would store a hashed password per supplier.
+    # The suppliers table has no password column and Django does not manage it, so every
+    # supplier logs in with this one demo password. A real app would store a hashed one each.
     # endregion
     SHARED_PASSWORD = "pass"
 
     @classmethod
     def authenticate(cls, supplier_id, password):
-        """Checks a login: the supplier picked in the dropdown and the shared password. An unknown or non-numeric supplier_id is a failed login, not a crash."""
+        """Checks the supplier picked in the dropdown and the shared password; a bad ID is a failed login."""
         try:
             supplier = cls.objects.filter(pk=int(supplier_id)).first()
         except (TypeError, ValueError):
@@ -1302,15 +1306,11 @@ class Supplier(models.Model):
         if supplier is None or password != cls.SHARED_PASSWORD:
             return None
         return supplier
+    # endregion
 
-    @property
-    def formatted_address(self):
-        """Address, city, region, postal_code, and country joined into one line (blank ones skipped)."""
-        parts = [self.address, self.city, self.region, self.postal_code, self.country]
-        return ", ".join(part for part in parts if part)
-
+    # region Supplier page data
     def _placed_lines(self):
-        """Every line on a placed order for one of this supplier's products (product__supplier=self follows OrderDetail -> Product -> Supplier in one query)."""
+        """Every line on a placed order for one of this supplier's products."""
         return OrderDetail.objects.filter(
             product__supplier=self, order__order_date__isnull=False
         )
@@ -1339,13 +1339,8 @@ class Supplier(models.Model):
 
     def order_history(self):
         """
-        One row per placed order that includes at least one of this
-        supplier's products, newest first: order_id, order_date, the
-        customer's company name, how many of this supplier's products
-        were on the order, and the units and revenue for those lines
-        only -- never the rest of the order, which belongs to other
-        suppliers too. values() picks the columns to group by and
-        annotate() adds the per-group totals.
+        One row per placed order that includes this supplier's products, newest first, with
+        the units and revenue for this supplier's lines only (never the rest of the order).
         """
         return (
             self._placed_lines()
@@ -1360,9 +1355,8 @@ class Supplier(models.Model):
 
     def product_revenue(self):
         """
-        One row per product this supplier provides (including products
-        with no sales yet, shown as zeros), largest revenue first:
-        product_id, product_name, category_name, units, revenue, orders.
+        One row per product this supplier provides, largest revenue first (products with no
+        sales show zeros): product_id, product_name, category_name, units, revenue, orders.
         """
         sales = {
             row["product_id"]: row
@@ -1386,6 +1380,91 @@ class Supplier(models.Model):
                 "orders": sold.get("orders", 0),
             })
         return sorted(rows, key=lambda row: row["revenue"], reverse=True)
+    # endregion
+    # endregion
+
+    class Meta:
+        managed = False
+        db_table = 'suppliers'
+
+
+    # region Assignment 3 additions (ported from the finished Assignment 3)
+    # Class settings the Assignment 3 methods below use.
+    # What the comparison measures: label, column, kind (for formatting).
+    COMPARISON_MEASURES = [
+        ("Revenue", "revenue", "money"),
+        ("Orders", "orders", "count"),
+        ("Units sold", "units", "count"),
+        ("Revenue per order", "revenue_per_order", "money"),
+        ("Customers reached", "customers", "count"),
+    ]
+
+    # region [WHY] Assignment 3, Requirement 4 -- S2 "Where do my sales come from?"
+    # Revenue (or units, or orders) grouped by the ordering customer's
+    # country. customer_country was added to _lines_frame for this; the
+    # chart groups by country only and never shows a customer's name.
+    # endregion
+    COUNTRY_MEASURES = {
+        "revenue": ("revenue", "Revenue ($)"),
+        "units": ("quantity", "Units"),
+        "orders": ("order_id", "Orders"),
+    }
+
+    # region [WHY] Extra Credit 1 -- S3 "Is my year steady, or bunched into a few months?"
+    # A heatmap: one row per year, one column per month, each cell colored
+    # by that month's revenue (or units). Every month of every year is a
+    # cell, so a missing month shows as an empty (zero) square rather than
+    # disappearing. The "Show each year as % of its total" checkbox
+    # rescales each row to percentages of that year, so a small year and a
+    # big year can be read for SHAPE (steady vs. bunched) on the same scale.
+    # endregion
+    HEATMAP_MEASURES = {"revenue": ("revenue", "Revenue"), "units": ("quantity", "Units")}
+
+    # region [WHY] Additional feature B -- "Do I need to restock?"
+    # Not part of the assignment. For each of this supplier's products still
+    # on sale: units in stock plus units already on order, divided by how many
+    # units a month have been selling lately, gives "months of cover" -- how
+    # long the stock lasts at the recent pace. The pace is measured over the
+    # last 3, 6 or 12 months of order data (the control), ending at the last
+    # day the data covers (data_horizon). Only this supplier's own products
+    # and sales are used.
+    # endregion
+    STOCK_LOOKBACKS = (3, 6, 12)
+
+    # Months of cover below which a product needs attention.
+    REORDER_MONTHS = 1
+
+    WATCH_MONTHS = 2
+
+    # Status colors for the stock chart; each bar's label also names its
+    # status, so the color is never the only way to tell.
+    STOCK_COLORS = {"Reorder now": "#c0392b", "Watch": "#d4a017", "OK": "#6b8e23", "No recent sales": "#9aa5b1"}
+
+    # Bars longer than this are drawn at this length (their label says "12+").
+    STOCK_CHART_CAP = 12
+
+    # region [WHY] Additional feature C -- the Price Changes tab, mirrored from the ALI Cost tab
+    # The ALI App Central Cost tab (a separate project) lists one parent row per
+    # cost record with its lines underneath, shows the current price dimmed above
+    # the new one with a coloured percent change, a status pill, orange Yes flags
+    # (Overlap, Lapsed), server-side filters and a primary/secondary sort, and a
+    # server-built two-sheet Excel export. DjangoTraders has no cost records, but
+    # every order line keeps the unit price the product sold at, so a product's
+    # price history can be rebuilt from its lines: each run of orders at one
+    # price is a "price period" (the child rows). Only this supplier's own
+    # products and placed orders are used, like every other supplier view.
+    # endregion
+    PRICE_STATUSES = ("Raised", "Cut", "Unchanged", "No sales", "Discontinued")
+
+    PRICE_SORTS = {
+        "product": "Product", "category": "Category", "status": "Status",
+        "price": "Latest Price", "change": "Change", "since": "Price Since",
+        "last_sold": "Last Sold", "units": "Units Sold",
+    }
+
+    PRICE_FLAGS = {"any": "Any", "off_list": "Off list", "lapsed": "Lapsed"}
+
+    LAPSED_MONTHS = 6
 
     # region [WHY] Assignment 3, Requirement 3 -- the supplier dashboard
     # Every chart starts from _placed_lines() (only this supplier's
@@ -1468,15 +1547,6 @@ class Supplier(models.Model):
             {"rank": i, "customer": r.customer_name, "orders": int(r.orders), "revenue": r.revenue, "share": r.share}
             for i, r in enumerate(table.itertuples(), start=1)
         ]
-
-    # What the comparison measures: label, column, kind (for formatting).
-    COMPARISON_MEASURES = [
-        ("Revenue", "revenue", "money"),
-        ("Orders", "orders", "count"),
-        ("Units sold", "units", "count"),
-        ("Revenue per order", "revenue_per_order", "money"),
-        ("Customers reached", "customers", "count"),
-    ]
 
     def comparison(self, year=None):
         """
@@ -1568,17 +1638,6 @@ class Supplier(models.Model):
         figure.update_yaxes(range=[0, max(max(r["best_index"], r["you_index"]) for r in comparison) * 1.2])
         return figure_html(figure)
 
-    # region [WHY] Assignment 3, Requirement 4 -- S2 "Where do my sales come from?"
-    # Revenue (or units, or orders) grouped by the ordering customer's
-    # country. customer_country was added to _lines_frame for this; the
-    # chart groups by country only and never shows a customer's name.
-    # endregion
-    COUNTRY_MEASURES = {
-        "revenue": ("revenue", "Revenue ($)"),
-        "units": ("quantity", "Units"),
-        "orders": ("order_id", "Orders"),
-    }
-
     def country_plot(self, measure="revenue", year=None):
         """
         Horizontal bar chart answering "Where do my sales come from?": one
@@ -1612,17 +1671,6 @@ class Supplier(models.Model):
             {"customer_country": "Customer country", column: axis_label},
             horizontal=True, height=max(380, 26 * len(table) + 120), trend=False, text=text, hover=hover,
         )
-
-
-    # region [WHY] Extra Credit 1 -- S3 "Is my year steady, or bunched into a few months?"
-    # A heatmap: one row per year, one column per month, each cell colored
-    # by that month's revenue (or units). Every month of every year is a
-    # cell, so a missing month shows as an empty (zero) square rather than
-    # disappearing. The "Show each year as % of its total" checkbox
-    # rescales each row to percentages of that year, so a small year and a
-    # big year can be read for SHAPE (steady vs. bunched) on the same scale.
-    # endregion
-    HEATMAP_MEASURES = {"revenue": ("revenue", "Revenue"), "units": ("quantity", "Units")}
 
     def seasonality_plot(self, measure="revenue", as_share=False):
         """
@@ -1699,20 +1747,6 @@ class Supplier(models.Model):
             })
         return rows
 
-    # region [WHY] Additional feature B -- "Do I need to restock?"
-    # Not part of the assignment. For each of this supplier's products still
-    # on sale: units in stock plus units already on order, divided by how many
-    # units a month have been selling lately, gives "months of cover" -- how
-    # long the stock lasts at the recent pace. The pace is measured over the
-    # last 3, 6 or 12 months of order data (the control), ending at the last
-    # day the data covers (data_horizon). Only this supplier's own products
-    # and sales are used.
-    # endregion
-    STOCK_LOOKBACKS = (3, 6, 12)
-    # Months of cover below which a product needs attention.
-    REORDER_MONTHS = 1
-    WATCH_MONTHS = 2
-
     def stock_cover(self, lookback=6):
         """
         One row per product this supplier still sells (not discontinued):
@@ -1759,12 +1793,6 @@ class Supplier(models.Model):
         rows.sort(key=lambda r: (order[r["status"]], r["cover"] if r["cover"] is not None else 0, r["product"]))
         return {"rows": rows, "start": start, "end": horizon, "lookback": lookback}
 
-    # Status colors for the stock chart; each bar's label also names its
-    # status, so the color is never the only way to tell.
-    STOCK_COLORS = {"Reorder now": "#c0392b", "Watch": "#d4a017", "OK": "#6b8e23", "No recent sales": "#9aa5b1"}
-    # Bars longer than this are drawn at this length (their label says "12+").
-    STOCK_CHART_CAP = 12
-
     def stock_cover_plot(self, lookback=6):
         """
         Horizontal bars of months of cover per product (stock_cover), most
@@ -1810,29 +1838,6 @@ class Supplier(models.Model):
         figure.update_xaxes(range=[0, longest * 1.6])
         figure.update_yaxes(type="category")
         return figure_html(figure), cover
-
-    class Meta:
-        managed = False
-        db_table = 'suppliers'
-    # region [WHY] Additional feature C -- the Price Changes tab, mirrored from the ALI Cost tab
-    # The ALI App Central Cost tab (a separate project) lists one parent row per
-    # cost record with its lines underneath, shows the current price dimmed above
-    # the new one with a coloured percent change, a status pill, orange Yes flags
-    # (Overlap, Lapsed), server-side filters and a primary/secondary sort, and a
-    # server-built two-sheet Excel export. DjangoTraders has no cost records, but
-    # every order line keeps the unit price the product sold at, so a product's
-    # price history can be rebuilt from its lines: each run of orders at one
-    # price is a "price period" (the child rows). Only this supplier's own
-    # products and placed orders are used, like every other supplier view.
-    # endregion
-    PRICE_STATUSES = ("Raised", "Cut", "Unchanged", "No sales", "Discontinued")
-    PRICE_SORTS = {
-        "product": "Product", "category": "Category", "status": "Status",
-        "price": "Latest Price", "change": "Change", "since": "Price Since",
-        "last_sold": "Last Sold", "units": "Units Sold",
-    }
-    PRICE_FLAGS = {"any": "Any", "off_list": "Off list", "lapsed": "Lapsed"}
-    LAPSED_MONTHS = 6
 
     def price_history(self):
         """
@@ -1973,3 +1978,4 @@ class Supplier(models.Model):
             present.sort(key=lambda r: value(r, key), reverse=(direction == "desc"))
             rows = present + blank
         return rows
+    # endregion

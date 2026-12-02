@@ -1,15 +1,32 @@
-{# Extra Credit 2 ("Buy It Again"): this customer's overdue and due repeat products (Customer.buy_again). Show Top goes to customer_buy_again_card, which returns _customer_buy_again_body.html. Beyond the extra credit, each Add to Order button posts to customer_buy_again_add, which fills the session cart and opens it. #}
-<div class="dt-card">
-    <h5 class="dt-card-title">Buy It Again</h5>
-    <div class="dt-question mb-2">
-        <i class="fa-solid fa-rotate me-1"></i>
-        <strong>What am I overdue to reorder?</strong>
-        <span class="dt-subtle">Products you have bought on at least {{ buy_again_min_orders }} orders, compared with how long you usually wait between them.</span>
+{# Buy Again card: products this customer orders on a rhythm whose usual gap has passed (buy_again). A rule on their own order dates, not a model. #}
+<div class="dt-card h-100">
+    <h5 class="dt-card-title">Buy Again</h5>
+    {% if buy_again %}
+        <table class="table align-middle">
+            <thead>
+                <tr>
+                    <th>Product</th>
+                    <th class="text-end" title="The usual number of days between your orders of this product">Usual days between</th>
+                    <th class="text-end">Days since last</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in buy_again %}
+                    <tr>
+                        <td>{{ item.product_name }}</td>
+                        <td class="text-end">{{ item.usual_days|floatformat:0 }}</td>
+                        <td class="text-end">{{ item.days_since }}</td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    {% elif has_orders %}
+        <div class="dt-subtle mb-2">Nothing looks due. Only products you have ordered on at least {{ buy_again_min_orders }} different orders are checked, and none is past its usual gap.</div>
+    {% else %}
+        <div class="dt-subtle mb-2">Place a few orders first. Buy Again looks at how often you order the same product.</div>
+    {% endif %}
+    <div class="dt-subtle">
+        <strong>Method:</strong> a rule on dates, not machine learning. Code: <code>buy_again.py</code>.
+        Built only from your own order dates: the median gap between your orders of a product, compared with the days since the last one. It is a rule, not a model, and it uses no other customer's data.
     </div>
-    <nav class="dt-controls js-chart-controls"
-         data-url="{% url 'djtraders:customer_buy_again_card' customer.customer_id %}"
-         data-target="#customer-buy-again">
-        {% include "djtraders/customers/_buy_again_top.html" with name="buy-again-top" %}
-    </nav>
-    <div id="customer-buy-again">{% include "djtraders/customers/_customer_buy_again_body.html" %}</div>
 </div>

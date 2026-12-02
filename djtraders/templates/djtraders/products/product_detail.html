@@ -1,11 +1,7 @@
 <!--
-    The product_detail view's template; "product" is a single Product. Units
-    Sold and Total Revenue are Product properties (models.py), not values
-    computed in the view. Only the Orders table calls a Make*DataTable()
-    function (MakeOrdersDataTable); each order date cell carries a data-sort
-    attribute (an ISO date) so DataTables sorts by the real date, not the
-    displayed text. The Orders table is shown only to a logged-in employee or
-    customer (current_employee and current_customer are None for a visitor).
+    The product_detail view's template; "product" is a single Product, and Units Sold and Total Revenue are Product
+    properties (models.py). Only the Orders table calls a Make*DataTable() function, and it is shown only to a
+    logged-in employee or customer. Each order date cell carries a data-sort attribute so DataTables sorts by the date.
 -->
 {% extends "common/base.html" %}
 {% load humanize %}
@@ -66,7 +62,7 @@
         <div class="col-md-4">
             <div class="dt-card mb-3">
                 <h5 class="dt-card-title">Supplier Info</h5>
-                {# Product.supplier is nullable (SET_NULL) -- a product can outlive its supplier record. #}
+                {# Product.supplier is nullable: a product can outlive its supplier record. #}
                 {% if product.supplier %}
                     <table class="table mb-0">
                         <tbody>
@@ -107,7 +103,7 @@
             </div>
         </div>
     </div>
-    {# Orders are only shown to a logged-in employee or customer -- see current_employee/current_customer (djtraders/session_context.py). #}
+    {# Orders are shown only to a logged-in employee or customer. #}
     {% if current_employee or current_customer %}
         <div>
             <h2 class="h5">Orders placed for {{ product.product_name }}</h2>
@@ -124,7 +120,6 @@
                     </tr>
                 </thead>
                 <tbody>
-                    {# Loops over "order_lines" -- product.orderdetail_set, each with its own line_total property. #}
                     {% for line in order_lines %}
                         <tr>
                             <td>

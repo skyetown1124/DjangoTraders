@@ -1,15 +1,8 @@
 <!--
-    The form page for editing a customer (customer_edit view), reused to create
-    one when new_customer is set (customer_create). "form" is a CustomerEditForm
-    (forms.py); the crispy tag renders all its fields and the Save/Cancel
-    buttons as Bootstrap markup.
-
-    With ?confirm_delete=1 (from the customer list's Delete icon) the card shows
-    an in-page confirmation instead of the form. Its Confirm button posts to
-    customer_delete, and Cancel returns to the customer's page.
-
-    ValidateCustomerEditForm (customers.js) adds client-side checks beside the
-    form's HTML5 pattern attributes; the real validation stays server-side.
+    The form page for editing a customer, reused to create one when new_customer is set. "form" is a
+    CustomerEditForm and the crispy tag renders its fields. With ?confirm_delete=1 the card shows an in-page
+    confirmation instead of the form. ValidateCustomerEditForm (customers.js) adds client-side checks; the real
+    validation stays server-side.
 -->
 
 {% extends "common/base.html" %}

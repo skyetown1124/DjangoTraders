@@ -11,6 +11,16 @@
                 {% endfor %}
             </select>
         </div>
+        <div class="dt-control-group">
+            <label for="dashboard-trend" class="fw-bold mb-0">Trend</label>
+            <select id="dashboard-trend" class="form-select w-auto">
+                <option value="year" selected>This year only</option>
+                <option value="line">Straight line, all months</option>
+                <option value="forest">Random forest, all months</option>
+                <option value="average">3-month average</option>
+                <option value="compare">Compare all three</option>
+            </select>
+        </div>
     </nav>
     <div id="dashboard-monthly"></div>
 </div>
