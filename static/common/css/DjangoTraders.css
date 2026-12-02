@@ -1,20 +1,13 @@
 /* ==========================================================================
    DjangoTraders -- visual system
-   Shared by the customer, supplier and employee pages. base.html links it
-   after Bootstrap, so a rule here wins over a Bootstrap rule for the same
-   class. Class names start with "dt-" so they never collide with Bootstrap's;
-   "btn" and "btn-sm" have no prefix because this file restyles those
-   Bootstrap classes on purpose.
+   Shared by every page. base.html links it after Bootstrap, so a rule here wins over a Bootstrap
+   rule for the same class. Class names start with "dt-" so they never collide with Bootstrap's;
+   "btn" and "btn-sm" have no prefix because this file restyles them on purpose.
 
-   Colors live in the :root tokens below and nowhere else. A color FAMILY
-   (--dt-steel, --dt-sage, --dt-slate) is pointed at by an entity alias
-   (--dt-customer, --dt-supplier, --dt-employee), and every rule reads the
-   alias. To recolor the customer side, change what --dt-customer points to;
-   no other rule or template changes.
-
-   Many classes come in -customer / -supplier / -employee variants (for
-   example dt-btn-primary-customer); use the one for the side of the app the
-   page belongs to.
+   Colors live in the :root tokens and nowhere else. A color family (--dt-steel, --dt-sage,
+   --dt-slate) is pointed at by an entity alias (--dt-customer, --dt-supplier, --dt-employee), and
+   every rule reads the alias. Many classes come in -customer / -supplier / -employee variants;
+   use the one for the side of the app the page belongs to.
    ========================================================================== */
 
 /* #region Design tokens */
@@ -108,9 +101,8 @@ h1, h2, h3, h4, h5, h6 {
 
 /* ==========================================================================
    Icons
-   Color for a standalone Font Awesome icon (one not already inside a dt-btn-*
-   element, which sets its own color). Warning and danger are action colors
-   (Edit, Delete, Save) that stay the same on every side of the app.
+   Color for a standalone Font Awesome icon (one not inside a dt-btn-* element, which sets its
+   own). Warning, danger and success are action colors that stay the same on every side of the app.
    ========================================================================== */
 
 .dt-icon {
@@ -258,13 +250,10 @@ td form + form {
 
 /* ==========================================================================
    Link wrapper
-   A link is a plain <a> inside a <div class="dt-link-wrap ..."> that carries
-   the visual classes (btn, dt-hover-shadow, ...). The <a> renders as
-   "display: contents", so it adds no box of its own but stays clickable over
-   everything inside it. The wrapper needs real content: an empty <a> has
-   nothing to click. text-decoration is set on the wrapper too, because
-   Chromium does not apply it through a display: contents element and
-   Bootstrap's link underline would show.
+   A link is a plain <a> inside a <div class="dt-link-wrap ..."> that carries the visual classes
+   (btn, dt-hover-shadow, ...). The <a> is "display: contents", so it adds no box but stays
+   clickable; text-decoration is set on the wrapper too because Chromium ignores it through a
+   display: contents element.
    ========================================================================== */
 
 .dt-link-wrap {
@@ -302,11 +291,10 @@ td form + form {
 
 /* ==========================================================================
    Cards and control bars
-   dt-card is the panel every chart, table and form sits in (add h-100 to match
-   the height of the card beside it). A title is an h5,
-   plain or on a grey strip (dt-card-title); dt-card-header puts a title and a
-   button on one strip. dt-controls is the grey bar above a chart that holds its dropdowns
-   and radio buttons; dt-control-group lines up one label with its input.
+   dt-card is the panel every chart, table and form sits in (add h-100 to match the card beside
+   it). A title is an h5 on a grey strip (dt-card-title); dt-card-header puts a title and a button
+   on one strip. dt-controls is the grey bar above a chart; dt-control-group lines up a label with
+   its input.
    ========================================================================== */
 
 .dt-card {
@@ -476,6 +464,161 @@ td form + form {
   z-index: 1;
   background-color: #fff;
 }
+
+/* The Ask tab (the assistant). The catalog of tools scrolls inside its card. */
+.dt-catalog-scroll {
+  max-height: 40rem;
+  overflow-y: auto;
+}
+
+/* The TF-IDF similarity bars on the Tool Calls card: a native <progress> per tool. */
+.dt-similarity-name {
+  width: 11rem;
+}
+.dt-similarity-score {
+  width: 2.5rem;
+}
+.dt-similarity-bar {
+  height: 1rem;
+  accent-color: var(--bs-secondary);
+}
+.dt-similarity-chosen {
+  accent-color: var(--bs-success);
+}
+
+/* Text a language model wrote keeps its line breaks; a box sets it apart from the tool's own result. */
+.dt-ai-text {
+  white-space: pre-line;
+}
+.dt-ai-box {
+  border-left: 4px solid var(--dt-customer, #2e75b6);
+  background-color: #f6f8fb;
+  padding: 0.75rem 1rem;
+  border-radius: 0.25rem;
+}
+
+/* What was sent to the model, shown on the Tool Calls card. */
+.dt-ai-sent {
+  white-space: pre-wrap;
+  font-size: 0.8rem;
+  background-color: #f2f2f2;
+  padding: 0.5rem;
+  border-radius: 0.25rem;
+  margin-bottom: 0;
+}
+
+/* Assignment 4, Requirement 3: the loader shown while the assistant works (markup: #ask-loader-template in
+   _customer_assistant_tab.html; shown by ShowWorking in agent.js). Three dots in the three role colours (customer,
+   employee, supplier) rise and fall in turn, beside a line of text that a screen reader announces. Adapted from
+   the "dots" family on css-loaders.com, rebuilt with the project's colour tokens. */
+.dt-ask-loader {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  color: var(--dt-employee-dark);
+  background-color: var(--dt-employee-tint);
+  border-left: 4px solid var(--dt-employee);
+}
+
+.dt-loader {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 0.35rem;
+  height: 1.25rem;
+}
+
+.dt-loader-dot {
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background-color: var(--dt-customer);
+  animation: dt-loader-bounce 1.1s ease-in-out infinite;
+}
+
+.dt-loader-dot:nth-child(2) {
+  background-color: var(--dt-employee);
+  animation-delay: 0.15s;
+}
+
+.dt-loader-dot:nth-child(3) {
+  background-color: var(--dt-supplier);
+  animation-delay: 0.3s;
+}
+
+.dt-loader-text {
+  font-weight: 600;
+}
+
+@keyframes dt-loader-bounce {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.5; }
+  30% { transform: translateY(-0.55rem); opacity: 1; }
+}
+
+/* Visitors who ask for less motion get dots that fade instead of bounce. */
+@media (prefers-reduced-motion: reduce) {
+  .dt-loader-dot {
+    animation-name: dt-loader-fade;
+  }
+}
+
+@keyframes dt-loader-fade {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+
+[data-bs-theme="dark"] .dt-ask-loader {
+  color: #e6edf3;
+  background-color: var(--dt-surface);
+}
+
+/* Who did each stage of an answer: you, the AI (the language model) or our code. */
+.dt-actor {
+  display: inline-block;
+  font-size: 0.75rem;
+  font-weight: 600;
+  border-radius: 1rem;
+  padding: 0.05rem 0.5rem;
+  vertical-align: middle;
+}
+.dt-actor-ai {
+  background-color: #efe6fb;
+  color: #5b2a86;
+}
+.dt-actor-code {
+  background-color: #e3eefa;
+  color: #1f4e79;
+}
+.dt-actor-you {
+  background-color: #ececec;
+  color: #333;
+}
+
+/* The check of the AI's text: each number and product name it wrote, marked found or not found. */
+mark.dt-found {
+  background-color: #d4f0db;
+  padding: 0 0.15em;
+  border-radius: 0.2rem;
+}
+mark.dt-not-found {
+  background-color: #ffd966;
+  outline: 1px solid #b38600;
+  padding: 0 0.15em;
+  border-radius: 0.2rem;
+}
+.dt-check {
+  border-radius: 0.25rem;
+  padding: 0.35rem 0.6rem;
+  font-size: 0.9rem;
+}
+.dt-check-ok {
+  background-color: #d4f0db;
+  color: #1e5631;
+}
+.dt-check-flagged {
+  background-color: #ffd966;
+  color: #5c4400;
+}
+
 
 /* ==========================================================================
    Assignment 3 -- dashboard extras
@@ -840,3 +983,13 @@ td form + form {
   /* Plotly's zoom/pan toolbar covers the chart title on a narrow screen; touch zoom still works. */
   .plotly-graph-div .modebar-container { display: none; }
 }
+
+/* ==========================================================================
+   Price Watch card (customer Dashboard): the change column says "up" or "down"
+   in words as well as colour, so it reads without colour too.
+   ========================================================================== */
+.dt-price-up { color: var(--dt-danger); font-weight: 600; white-space: nowrap; }
+.dt-price-down { color: var(--dt-success); font-weight: 600; white-space: nowrap; }
+[data-bs-theme="dark"] .dt-price-up { color: #ff8a80; }
+[data-bs-theme="dark"] .dt-price-down { color: #81c995; }
+

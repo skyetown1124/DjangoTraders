@@ -1,8 +1,18 @@
 """
-Supplier pages: the page shell, its tabs (Info, Order History, Product
-Revenue, and the Dashboard added in Assignment 3) and the supplier login. A
-supplier sees only their own page; employees may open any (see
-supplier_access_denied in access.py).
+Supplier pages: the page shell, its five tabs and the supplier login.
+
+  Info, Order History, Product Revenue - the supplier's record and sales
+  Dashboard (Assignment 3)             - revenue by year, month and category, top
+                                         products and customers, a comparison with
+                                         other suppliers, sales by country,
+                                         seasonality and stock cover; each card's
+                                         controls reload it through its own view
+  Price Changes (additional feature C) - a grid of each product's price history with
+                                         search, filters and sort (supplier_prices_grid)
+                                         and an Excel export of the same rows
+                                         (supplier_prices_export, price_export.py)
+ A supplier sees only their own page; employees
+may open any (see supplier_access_denied in access.py).
 """
 
 from django.http import HttpResponse
@@ -14,47 +24,24 @@ from .access import supplier_access_denied
 from .controls import BAD, read_choice, read_top, read_year
 
 
-def supplier_login_view(request):
-    """
-    Supplier login: pick a company from a dropdown and enter the shared password
-    (Supplier.authenticate, models.py). On success supplier_id goes into the
-    session and the supplier lands on their own page. Like the other logins, it
-    first logs out whoever was logged in.
-    """
-    request.session.pop("current_user", None)
-    request.session.pop("customer_id", None)
-    request.session.pop("supplier_id", None)
+# region Supplier Detail page
+def supplier_me(request):
+    """The logged-in supplier's own page, at suppliers/me/: the ID comes from the session. Without a supplier login it goes to the login."""
+    supplier_id = request.session.get("supplier_id")
+    if not supplier_id:
+        return redirect("djtraders:supplier_login")
 
-    error = None
-    if request.method == "POST":
-        supplier = Supplier.authenticate(
-            request.POST.get("supplier_id", ""), request.POST.get("password", "")
-        )
-        if supplier is not None:
-            request.session["supplier_id"] = supplier.supplier_id
-            return redirect("djtraders:supplier_detail", supplier_id=supplier.supplier_id)
-        error = "Incorrect supplier/password combination."
-
-    suppliers = Supplier.objects.order_by("company_name")
-    return render(request, "djtraders/suppliers/supplier_login.html", {"suppliers": suppliers, "error": error})
-
-
-def supplier_logout_view(request):
-    """Clears "supplier_id" from the session and returns to the home page."""
-    request.session.pop("supplier_id", None)
-    return redirect("djtraders:home")
+    supplier = get_object_or_404(Supplier, pk=supplier_id)
+    return render(request, "djtraders/suppliers/supplier_detail.html", {"supplier": supplier})
 
 
 def supplier_detail(request, supplier_id):
     """
-    The supplier page shell: a header and a tab control (Info, Order History,
-    Product Revenue), each tab a partial loaded by AJAX like the customer page.
-    A visitor goes to the supplier login; a supplier asking for another
-    supplier's page is sent back to their own.
+    The supplier page shell with its three tabs. A visitor goes to the supplier login; a logged-in
+    supplier is sent to supplier_me, even for their own ID; an employee may open any supplier.
     """
-    logged_in_supplier_id = request.session.get("supplier_id")
-    if logged_in_supplier_id and logged_in_supplier_id != supplier_id:
-        return redirect("djtraders:supplier_detail", supplier_id=logged_in_supplier_id)
+    if request.session.get("supplier_id"):
+        return redirect("djtraders:supplier_me")
     if supplier_access_denied(request, supplier_id):
         return redirect("djtraders:supplier_login")
     supplier = get_object_or_404(Supplier, pk=supplier_id)
@@ -92,8 +79,38 @@ def supplier_products(request, supplier_id):
         "supplier": supplier,
         "rows": supplier.product_revenue(),
     })
+# endregion
 
 
+# region Login and logout
+def supplier_login_view(request):
+    """Supplier login (Supplier.authenticate); like the other logins it first logs out whoever was logged in."""
+    request.session.pop("current_user", None)
+    request.session.pop("customer_id", None)
+    request.session.pop("supplier_id", None)
+
+    error = None
+    if request.method == "POST":
+        supplier = Supplier.authenticate(
+            request.POST.get("supplier_id", ""), request.POST.get("password", "")
+        )
+        if supplier is not None:
+            request.session["supplier_id"] = supplier.supplier_id
+            return redirect("djtraders:supplier_me")
+        error = "Incorrect supplier/password combination."
+
+    suppliers = Supplier.objects.order_by("company_name")
+    return render(request, "djtraders/suppliers/supplier_login.html", {"suppliers": suppliers, "error": error})
+
+
+def supplier_logout_view(request):
+    """Clears "supplier_id" from the session and returns to the home page."""
+    request.session.pop("supplier_id", None)
+    return redirect("djtraders:home")
+# endregion
+
+
+# region Assignment 3 additions (ported from the finished Assignment 3)
 # region [WHY] Assignment 3, Requirements 3 and 4 and Extra Credit 1 -- the Dashboard tab
 # One view for the tab and one for each control, written like the provided
 # tabs: supplier_access_denied first (the supplier comes from the session; any
@@ -319,3 +336,4 @@ def supplier_prices_export(request, supplier_id):
     )
     response["Content-Disposition"] = f'attachment; filename="{filename}"'
     return response
+# endregion

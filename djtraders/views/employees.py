@@ -3,6 +3,11 @@ Employee pages: the page shell and its three tabs (Dashboard, Employee Info,
 Employees), the AJAX charts behind the dashboard's controls, and the employee
 login.
 
+Besides the revenue, team-comparison and leaderboard cards, the Dashboard holds the
+Assignment 3 cards: Category Mix (this employee's revenue by category against the
+team's), Products That Stand Out, and the Buy-Again Calls list of the overdue
+repeat products of the customers this employee handles (employee_buy_again_chart).
+
 An employee sees only their own page; a manager (see access.py) may open any
 employee's page and sees the Employees tab.
 """
@@ -15,74 +20,45 @@ from .access import employee_access_denied
 from .controls import BAD, read_top
 
 
+# region Employee Detail page
+def employee_me(request):
+    """The logged-in employee's own page, at employees/me/: the ID comes from the session. A visitor goes to the login."""
+    viewer_id = request.session.get("current_user")
+    if not viewer_id:
+        return redirect("djtraders:login")
+
+    employee = get_object_or_404(Employee, pk=viewer_id)
+    return render(request, "djtraders/employees/employee_detail.html", {"employee": employee})
+
+
+def employee_detail(request, employee_id):
+    """
+    The employee page shell: a header and the tab control (Dashboard, Employee Info and, for a manager,
+    Employees). A visitor goes to the employee login; an employee asking for their own page, or for
+    someone else's without being a manager, goes to employee_me.
+    """
+    viewer_id = request.session.get("current_user")
+    if not viewer_id:
+        return redirect("djtraders:login")
+    if viewer_id == employee_id or employee_access_denied(request, employee_id):
+        return redirect("djtraders:employee_me")
+
+    employee = get_object_or_404(Employee, pk=employee_id)
+    return render(request, "djtraders/employees/employee_detail.html", {"employee": employee})
+
+
+# region Dashboard tab
 def _you_label(request, employee):
     """"You" when the viewer is looking at their own page, otherwise the employee's first name."""
     viewer_id = request.session["current_user"]
     return "You" if viewer_id == employee.employee_id else employee.first_name
 
 
-def login_view(request):
-    """
-    Employee login: pick a name from a dropdown and enter the 4-digit year of
-    that employee's birth_date as the password (Employee.authenticate,
-    models.py). On success employee_id goes into the session under
-    "current_user" -- Django's session framework remembers it across requests
-    without django.contrib.auth -- and the employee lands on their own page.
-    Landing here first logs out whoever was logged in, so there is only ever one
-    login at a time.
-    """
-    request.session.pop("current_user", None)
-    request.session.pop("customer_id", None)
-    request.session.pop("supplier_id", None)
-
-    error = None
-    if request.method == "POST":
-        employee_id = request.POST.get("employee_id", "")
-        password = request.POST.get("password", "")
-        employee = Employee.authenticate(employee_id, password)
-        if employee is not None:
-            request.session["current_user"] = employee.employee_id
-            return redirect("djtraders:employee_detail", employee_id=employee.employee_id)
-        error = "Incorrect employee/password combination."
-
-    employees = Employee.objects.order_by("last_name", "first_name")
-    context = {"employees": employees, "error": error}
-    return render(request, "djtraders/login.html", context)
-
-
-def logout_view(request):
-    """Clears "current_user" from the session and returns to the home page."""
-    request.session.pop("current_user", None)
-    return redirect("djtraders:home")
-
-
-def employee_detail(request, employee_id):
-    """
-    The employee page shell: a header with quick links to Customers and Products,
-    and a tab control (Dashboard, Employee Info and, for a manager, Employees).
-    Each tab is a partial loaded by AJAX, the same pattern as the customer and
-    supplier pages. A visitor who is not an employee goes to the employee login;
-    an employee asking for someone else's page goes back to their own, unless
-    they are a manager.
-    """
-    viewer_id = request.session.get("current_user")
-    if not viewer_id:
-        return redirect("djtraders:login")
-    if employee_access_denied(request, employee_id):
-        return redirect("djtraders:employee_detail", employee_id=viewer_id)
-
-    employee = get_object_or_404(Employee, pk=employee_id)
-    return render(request, "djtraders/employees/employee_detail.html", {"employee": employee})
-
-
 def employee_dashboard(request, employee_id):
     """
-    Dashboard tab, for the orders this employee handled: the rank tiles, a team
-    comparison chart and table, revenue over time (by year or month, with a Details
-    modal per period), revenue by customer, and a revenue breakdown by supplier,
-    product or category. A manager also gets a leaderboard naming every employee,
-    and sees every group's revenue in the breakdown; anyone else sees their own
-    share of each group (Employee.revenue_breakdown_plot).
+    Dashboard tab, for the orders this employee handled: rank tiles, team comparison, revenue over
+    time, revenue by customer and a breakdown by supplier, product or category. A manager also gets
+    the leaderboard and sees every group's revenue; anyone else sees their own share of each group.
     """
     if employee_access_denied(request, employee_id):
         return HttpResponse(status=403)
@@ -102,20 +78,15 @@ def employee_dashboard(request, employee_id):
         "revenue_years": employee.revenue_years(),
         "customer_plot": employee.customer_revenue_plot(top=10),
         "breakdown_plot": employee.revenue_breakdown_plot("supplier", all_orders=viewer.is_manager, top=10),
-        # Assignment 3, Requirement 1: the category mix against the team, and the stretch table.
+        # Assignment 3: Category Mix, Products That Stand Out and Buy-Again Calls.
         "category_mix_plot": employee.category_mix_plot(you_label),
         "share_outliers": employee.product_share_outliers(),
-        # Extra Credit 2: overdue repeat products across the customers this employee handles.
         **_buy_again_calls_context(employee, None),
     })
 
 
 def employee_customer_chart(request, employee_id):
-    """
-    The top-customers chart for ?top= (5, 10 or all) and ?kind= (bar, column or pie), as
-    just the chart HTML. Both values are checked against fixed lists. It covers this
-    employee's own customers, as in employee_dashboard.
-    """
+    """The top-customers chart for ?top= (5, 10 or all) and ?kind= (bar, column or pie), as HTML; both are checked against fixed lists."""
     if employee_access_denied(request, employee_id):
         return HttpResponse(status=403)
     employee = get_object_or_404(Employee, pk=employee_id)
@@ -128,10 +99,7 @@ def employee_customer_chart(request, employee_id):
 
 
 def employee_team_chart(request, employee_id):
-    """
-    The team comparison chart for ?measure= (revenue, orders or customers), as
-    just the chart HTML. The value is checked against Employee.TEAM_MEASURES.
-    """
+    """The team comparison chart for ?measure=, as HTML; the value is checked against Employee.TEAM_MEASURES."""
     if employee_access_denied(request, employee_id):
         return HttpResponse(status=403)
     employee = get_object_or_404(Employee, pk=employee_id)
@@ -144,10 +112,8 @@ def employee_team_chart(request, employee_id):
 
 def employee_breakdown_chart(request, employee_id):
     """
-    The revenue breakdown for ?by= (supplier, product or category), ?top= (5, 10 or
-    all) and ?kind= (bar, column or pie), as just the chart HTML. All three are checked
-    against fixed lists, and who is asking decides what the chart shows, as in
-    employee_dashboard; only a manager gets a pie.
+    The revenue breakdown for ?by=, ?top= and ?kind=, as HTML; all three are checked against fixed lists.
+    Who is asking decides what the chart shows (as in employee_dashboard), and only a manager gets a pie.
     """
     if employee_access_denied(request, employee_id):
         return HttpResponse(status=403)
@@ -165,12 +131,7 @@ def employee_breakdown_chart(request, employee_id):
 
 
 def employee_revenue_chart(request, employee_id):
-    """
-    The revenue-over-time chart and table for ?level= ("year" or "month") and
-    ?year= ("all" or a year this employee has orders in), as the fragment that
-    fills #dashboard-revenue. Both values are checked, and the year is ignored at
-    the year level.
-    """
+    """The revenue-over-time fragment for ?level= and ?year= (filling #dashboard-revenue); both values are checked."""
     if employee_access_denied(request, employee_id):
         return HttpResponse(status=403)
 
@@ -189,11 +150,7 @@ def employee_revenue_chart(request, employee_id):
 
 
 def employee_period_detail(request, employee_id):
-    """
-    The Details modal for one period of the revenue table: ?period= is "1997" or
-    "1997-03", checked against the years this employee has orders in (and months
-    01 to 12). Returns just the modal's contents.
-    """
+    """The Details modal for one period: ?period= is "1997" or "1997-03", checked against this employee's order years and months 01-12."""
     if employee_access_denied(request, employee_id):
         return HttpResponse(status=403)
     employee = get_object_or_404(Employee, pk=employee_id)
@@ -206,6 +163,7 @@ def employee_period_detail(request, employee_id):
     return render(request, "djtraders/employees/_employee_period_detail.html", {
         "detail": employee.period_detail(period),
     })
+# endregion
 
 
 def employee_info(request, employee_id):
@@ -225,8 +183,42 @@ def employee_list(request, employee_id):
         return HttpResponse(status=403)
     employees = Employee.objects.select_related("reports_to").order_by("last_name", "first_name")
     return render(request, "djtraders/employees/_employee_list.html", {"employees": employees})
+# endregion
 
 
+# region Login and logout
+def login_view(request):
+    """
+    Employee login: the password is the year of the employee's birth_date (Employee.authenticate). The ID goes
+    into the session as "current_user". Landing here first logs out whoever was logged in.
+    """
+    request.session.pop("current_user", None)
+    request.session.pop("customer_id", None)
+    request.session.pop("supplier_id", None)
+
+    error = None
+    if request.method == "POST":
+        employee_id = request.POST.get("employee_id", "")
+        password = request.POST.get("password", "")
+        employee = Employee.authenticate(employee_id, password)
+        if employee is not None:
+            request.session["current_user"] = employee.employee_id
+            return redirect("djtraders:employee_me")
+        error = "Incorrect employee/password combination."
+
+    employees = Employee.objects.order_by("last_name", "first_name")
+    context = {"employees": employees, "error": error}
+    return render(request, "djtraders/login.html", context)
+
+
+def logout_view(request):
+    """Clears "current_user" from the session and returns to the home page."""
+    request.session.pop("current_user", None)
+    return redirect("djtraders:home")
+# endregion
+
+
+# region Assignment 3 additions (ported from the finished Assignment 3)
 # region [WHY] Extra Credit 2 -- the employee's "Buy It Again" call list
 # The table lists the overdue repeat products of the customers this employee
 # handles (Employee.buy_again_calls), the most revenue at stake first. Show Top
@@ -259,3 +251,4 @@ def employee_buy_again_chart(request, employee_id):
         return HttpResponse("Choose 3, 5 or All.", status=400)
     context = {"employee": employee, **_buy_again_calls_context(employee, top)}
     return render(request, "djtraders/employees/_employee_buy_again_body.html", context)
+# endregion

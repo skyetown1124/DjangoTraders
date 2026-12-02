@@ -1,20 +1,10 @@
 """
-The app's forms. A Form (or ModelForm) describes an HTML form's fields, validation
-and rendering as a Python class instead of hand-written <input> tags.
-CustomerEditForm is drawn by customer_edit.html with django-crispy-forms' crispy
-tag (see INSTALLED_APPS and the CRISPY_* settings).
+The app's forms: Django classes that describe an HTML form's fields, validation and rendering.
+CustomerEditForm is drawn by customer_edit.html with django-crispy-forms.
 
-The customer form's fields show Django's three validation layers, each enforcing
-the same rule a different way:
-  - Browser (courtesy only): an HTML5 pattern=, required or min= attribute on the
-    widget. It blocks an obviously bad value before a request is sent, but proves
-    nothing, since DevTools or disabled JavaScript skips it.
-  - Server (the real check): a clean_<field>() method, or the cross-field clean(),
-    re-checks the rule and raises ValidationError. Nothing in the browser can
-    bypass it.
-  - Database (a backstop, when there is one): a column constraint such as
-    max_length. Some rules, like no digits in a company name, have no database
-    layer, so the form is the only thing enforcing them.
+Validation happens in three layers: the browser (a pattern= or min= attribute, a courtesy that
+DevTools can skip), the server (clean_<field>() and clean(), the real check) and the database
+(a column constraint, when there is one).
 """
 import re
 from datetime import timedelta
@@ -28,33 +18,24 @@ from django.utils import timezone
 from .models import Customer, Order, OrderDetail
 
 # region [WHY] patterns shared by the browser and server layers
-# Digits, spaces, parentheses and dashes, 7-20 characters: loose enough for
-# "(206) 555-9857", tight enough to reject garbage. The widget's pattern= attribute
-# and clean_phone() both use it, so the two can't drift apart.
+# Digits, spaces, parentheses and dashes, 7-20 characters: loose enough for "(206) 555-9857",
+# tight enough to reject garbage. The widget's pattern= and clean_phone() both use it.
 # endregion
 PHONE_PATTERN = r"[0-9()\-\s]{7,20}"
 
-# region [CONCEPT] NO_DIGITS_PATTERN
-# "[^0-9]*" means zero or more non-digit characters, so as a full match it says
-# the whole string contains no digit. Shared the same way as PHONE_PATTERN.
-# endregion
+# "[^0-9]*" matches a string with no digit in it (zero or more non-digit characters).
 NO_DIGITS_PATTERN = r"[^0-9]*"
 
 
 class CustomerEditForm(forms.ModelForm):
     """
-    Edits every Customer field except customer_id (the primary key) and
-    inactive_date (not part of this page).
-
-    self.helper, a crispy FormHelper, is what the crispy tag reads to draw the
-    grid and the Save button; without one crispy stacks the fields and adds no
-    button. The Save and Cancel buttons are hand-written HTML because crispy's own
-    Submit objects render a plain <input>, which can't hold an icon.
+    Edits every Customer field except customer_id and inactive_date. self.helper (a crispy FormHelper)
+    lays the fields out in a grid; the Save and Cancel buttons are hand-written HTML because crispy's
+    Submit renders a plain <input>, which cannot hold an icon.
     """
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        # Browser layer: pattern= repeats PHONE_PATTERN, and title= is the tooltip
-        # browsers show on a mismatch.
+        # Browser layer: pattern= repeats PHONE_PATTERN; title= is the tooltip shown on a mismatch.
         self.fields["phone"].widget.attrs.update({
             "pattern": PHONE_PATTERN,
             "title": "Digits, spaces, parentheses, and dashes only (7-20 characters).",
@@ -68,15 +49,12 @@ class CustomerEditForm(forms.ModelForm):
             "pattern": NO_DIGITS_PATTERN,
             "title": "No numbers in a city name.",
         })
-        # The model allows a blank contact_name; required=True makes the form insist,
-        # in the browser (required attribute) and on the server.
+        # The model allows a blank contact_name; required=True makes the form insist, browser and server.
         self.fields["contact_name"].required = True
         self.helper = FormHelper()
-        # A real id on the <form>, so ValidateCustomerEditForm (customers.js) can
-        # find it; crispy renders none by default.
+        # A real id on the <form> so ValidateCustomerEditForm (customers.js) can find it.
         self.helper.form_id = "customer-edit-form"
-        # The field grid: Row and Column are crispy layout objects, each Column a
-        # Bootstrap col-md-* width.
+        # The field grid: each Row holds Columns of a Bootstrap col-md-* width.
         self.helper.layout = Layout(
             Row(
                 Column("company_name", css_class="col-md-6"),
@@ -142,10 +120,8 @@ class CustomerEditForm(forms.ModelForm):
 
     def clean_phone(self):
         """
-        Server layer for phone. Django calls clean_<field>() after the field's own
-        type and length checks pass; this hand-written business rule raises
-        ValidationError. phone is optional, so a blank value skips the pattern check.
-        It runs even when the browser's pattern= was bypassed (curl, DevTools).
+        Server layer for phone: raises ValidationError unless the value matches PHONE_PATTERN (a blank is
+        allowed). It runs even when the browser's pattern= was bypassed.
         """
         phone = self.cleaned_data.get("phone", "")
         if phone and not re.fullmatch(PHONE_PATTERN, phone):
@@ -172,21 +148,12 @@ class CustomerEditForm(forms.ModelForm):
 
 class OrderDetailForm(forms.ModelForm):
     """
-    Adds one line item (product, quantity, discount) to the cart. Only those three
-    are collected; unit_price comes from the product's current price, not the form.
-
-    discount_percent is a plain form field, not a model field, because the units
-    differ: a customer types a percentage ("10") while OrderDetail.discount stores
-    a fraction (0.10). The view (order_add_line) divides by 100 once validation
-    passes.
-
-    Up to 10% is accepted from anyone; only a cart an employee is driving
-    (employee_initiated=True, from the session) may go as high as 100%. clean()
-    checks quantity against the product's units_in_stock, a cross-field rule that
-    needs product and quantity together. It is a courtesy check at add-to-cart time;
-    order_commit (views/orders.py) re-checks against current stock before writing the
-    order. category_id narrows the product choices to one category; it is optional
-    because order_commit's error re-render builds this form without one.
+    Adds one line item (product, quantity, discount) to the cart; unit_price comes from the product's
+    current price. discount_percent is a plain form field because customers type a percentage ("10")
+    while OrderDetail.discount stores a fraction; order_add_line divides by 100. Up to 10% is accepted
+    from anyone, up to 100% only on a cart an employee is driving. clean() checks quantity against
+    units_in_stock as a courtesy; order_commit re-checks against current stock before writing.
+    category_id narrows the product choices to one category (optional).
     """
     discount_percent = forms.FloatField(
         required=False, initial=0, label="Discount %"
@@ -215,8 +182,7 @@ class OrderDetailForm(forms.ModelForm):
         self.fields["quantity"].widget.attrs.update({"min": 1, "class": "form-control"})
         # Starts at 1, the value the fresh card shows after each add.
         self.fields["quantity"].initial = 1
-        # max= matches the ceiling clean_discount_percent enforces, so an employee's
-        # cart shows a wider allowed range.
+        # max= matches the ceiling clean_discount_percent enforces.
         self.fields["discount_percent"].widget.attrs.update({
             "min": 0,
             "max": 100 if employee_initiated else 10,
@@ -252,10 +218,8 @@ class OrderDetailForm(forms.ModelForm):
 
     def clean(self):
         """
-        Courtesy check: quantity can't exceed the product's units_in_stock. It needs
-        two fields together, so it is clean() rather than clean_<field>(). A key
-        missing from cleaned_data means that field already failed, and a NULL
-        units_in_stock means there is no stock limit to check.
+        Courtesy check: quantity cannot exceed units_in_stock. It needs two fields together, so it is
+        clean() rather than clean_<field>(); a NULL units_in_stock means there is no limit.
         """
         cleaned_data = super().clean()
         product = cleaned_data.get("product")
@@ -271,22 +235,10 @@ class OrderDetailForm(forms.ModelForm):
 
 class OrderCommitForm(forms.ModelForm):
     """
-    Collects the employee, dates and shipping address when a cart becomes a placed
-    Order. order_date is set by the view (order_commit, views/orders.py) to today,
-    not picked.
-
-    employee is required here even though the model column is nullable: "every
-    placed order needs an employee" is a business rule, so the form is stricter than
-    the column. Its dropdown shows full names because Employee has no __str__. The
-    ship_* fields are editable and start from the customer's on-file address (the
-    view passes it as initial=), so one order can ship elsewhere; name, address, city
-    and country are required, region and postal code are not. required_date and
-    shipped_date start two weeks and one week out (default_required_date,
-    default_shipped_date) but stay editable.
-
-    The form is used unbound (no instance=): order_commit calls
-    form.save(commit=False) to build a new Order. A ModelForm creates or updates
-    depending only on whether instance= was passed.
+    Collects the employee, dates and shipping address when a cart becomes a placed Order (order_commit sets
+    order_date to today). employee and the main ship_* fields are required here even though the model columns
+    are nullable: that is a business rule, so the form is stricter than the database. The ship_* fields start
+    from the customer's on-file address, and the two dates start two weeks and one week out.
     """
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -300,8 +252,7 @@ class OrderCommitForm(forms.ModelForm):
         )
         self.fields["employee"].widget.attrs.update({"class": "form-select"})
 
-        # Required as a business rule, like employee: each of these columns is
-        # nullable on Order itself.
+        # Required as a business rule, like employee: each of these columns is nullable on Order.
         for field_name in ("ship_name", "ship_address", "ship_city", "ship_country"):
             self.fields[field_name].required = True
         for field_name in (
@@ -329,10 +280,7 @@ class OrderCommitForm(forms.ModelForm):
         }
 
     def clean(self):
-        """
-        Neither date may be before today: nothing in the database would stop a
-        required or shipped date from being earlier than the order itself.
-        """
+        """Neither date may be before today; nothing in the database would stop an earlier one."""
         cleaned_data = super().clean()
         today = timezone.now().date()
         for field_name, label in (("required_date", "Required date"), ("shipped_date", "Ship-by date")):

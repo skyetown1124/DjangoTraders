@@ -1,0 +1,44 @@
+{# Price Watch (a feature added after Assignment 3): each product this customer buys whose list price today differs from what they paid on their latest order of it (price_watch.py, built in customer_dashboard). A comparison, not a model. It is a Dashboard card, not an assistant tool, because Assignment 4 does not allow new tools or buttons on the Ask tab. #}
+<div class="dt-card">
+    <h5 class="dt-card-title">Price Watch</h5>
+    <div class="dt-question mb-2">
+        <i class="fa-solid fa-tags me-1"></i>
+        <strong>Has anything I buy changed price?</strong>
+        <span class="dt-subtle">What you paid on your latest order of each product, against today's list price.</span>
+    </div>
+    {% if price_changes %}
+        <table class="table align-middle mb-2">
+            <thead>
+                <tr>
+                    <th>Product</th>
+                    <th>Last ordered</th>
+                    <th class="text-end">You paid</th>
+                    <th class="text-end">Price today</th>
+                    <th class="text-end">Change</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in price_changes %}
+                    <tr>
+                        <td>{{ item.product_name }}</td>
+                        <td>{{ item.last_ordered|date:"M d, Y" }}</td>
+                        <td class="text-end">${{ item.paid|floatformat:2 }}</td>
+                        <td class="text-end">${{ item.now|floatformat:2 }}</td>
+                        <td class="text-end">
+                            {% if item.change > 0 %}
+                                <span class="dt-price-up"><i class="fa-solid fa-arrow-up me-1" aria-hidden="true"></i>up {{ item.percent|floatformat:1 }}%</span>
+                            {% else %}
+                                <span class="dt-price-down"><i class="fa-solid fa-arrow-down me-1" aria-hidden="true"></i>down {{ item.percent_size|floatformat:1 }}%</span>
+                            {% endif %}
+                        </td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    {% else %}
+        <p class="mb-2"><i class="fa-solid fa-circle-check dt-icon me-1"></i>Every product you buy that is still on sale costs the same today as on your latest order of it.</p>
+    {% endif %}
+    <div class="dt-subtle">
+        <strong>Method:</strong> a comparison of prices, not a model. Prices are before any discount (a discount belongs to one order, not the product), discontinued products are skipped, and changes under {{ price_min_change }}% count as unchanged. Code: <code>price_watch.py</code>.
+    </div>
+</div>

@@ -1,117 +1,156 @@
 """
-URL configuration for the djtraders app.
+URL configuration for the djtraders app. Every route is a path() call with a name, and
+templates and views reverse() a URL by that name ("djtraders:customer_detail") instead of
+hard-coding the path. A converter such as <str:customer_id> or <int:order_id> captures part
+of the URL and passes it to the view, typed to match the model's primary key.
 
-Each Django *app* gets its own urls.py so its routes stay self-contained;
-the project-level urls.py (DjangoTraders/urls.py) "includes" this file
-under a prefix. Every route below is a path() call bound to a name --
-templates/views reverse() a URL by that name (e.g.
-"djtraders:customer_detail") instead of hard-coding the path string, so
-a path can change here without hunting down every place it's linked
-from.
+The routes are grouped in foldable regions by the page they belong to, first as named
+variables and then, in the same order, in urlpatterns. A route used from another page sits
+with the page it serves (order_create is a button on the Customer Detail page,
+product_search_json feeds the Order Build page).
 
-Path converters (<str:customer_id>, <int:order_id>, ...) capture a
-segment of the URL and pass it to the view as a keyword argument, typed
-to match that model's primary key -- <str:...> for Customer's
-CharField id, <int:...> for the AutoField ids (Product, Order,
-Employee).
+Order matters where a literal route meets a <str:customer_id> one: customer_create_url and
+customer_me_url come before customer_detail_url, or "create" and "me" would be read as IDs.
+The cart routes are keyed by customer_id because an open cart is only session state until
+order_commit writes it.
 
-A few routes need a specific order in urlpatterns below: customer_create_url
-must come before customer_detail_url, since <str:customer_id> would
-otherwise happily match the literal word "create" as a customer_id
-(Django tries patterns top to bottom and stops at the first match).
-
-order_build/order_add_line/order_commit are keyed by customer_id, not
-an order_id -- an in-progress order is only ever session state
-(request.session["cart"], see views/orders.py) until order_commit writes it
-to the database, so there's no Order row yet to key a URL by. order_
-detail/order_delete act on a real, already-placed Order row, so they
-stay keyed by order_id.
+The Assignment 3 routes (the customer, employee and supplier dashboard cards and the
+supplier's Price Changes tab) are in their own region just before urlpatterns and at its end.
 """
 from django.urls import path
 
-from .views import customers, employees, landing, orders, products, suppliers
+from .views import agent, customers, employees, landing, orders, products, suppliers
 
-# NAMESPACE for every route below -- lets templates/reverse() use
-# "djtraders:customer_list" instead of a bare "customer_list", avoiding
-# name collisions as more apps are added.
+# The namespace: templates and reverse() say "djtraders:customer_list", not "customer_list".
 app_name = "djtraders"
 
-# GET /djtraders/ -> landing.home. An empty path means "the root of
-# whatever prefix this urls.py was include()'d under" (djtraders/).
+# region Home page
 home_url = path("", landing.home, name="home")
+# endregion
 
-# GET /djtraders/customers/ -> customers.customer_list
-customer_list_url = path("customers/", customers.customer_list, name="customer_list")
-
-# GET /djtraders/products/ -> products.product_list
-product_list_url = path("products/", products.product_list, name="product_list")
-
-# GET/POST /djtraders/customers/create/ -> customers.customer_create
-# Must come before customer_detail_url below in urlpatterns (see this
-# file's own docstring).
-customer_create_url = path("customers/create/", customers.customer_create, name="customer_create")
-
-# <str:...>, not <int:...> -- Customer's primary key is a CharField
-# (e.g. "ALFKI"), which an int converter would reject.
-customer_detail_url = path(
-    "customers/<str:customer_id>/", customers.customer_detail, name="customer_detail"
-)
-
-order_detail_url = path(
-    "orders/<int:order_id>/", orders.order_detail, name="order_detail"
-)
-
-# GET/POST /djtraders/login/ -> employees.login_view
+# region Login and logout
 login_url = path("login/", employees.login_view, name="login")
 
-# GET /djtraders/logout/ -> employees.logout_view
 logout_url = path("logout/", employees.logout_view, name="logout")
 
-product_detail_url = path(
-    "products/<int:product_id>/", products.product_detail, name="product_detail"
-)
-
-# GET /djtraders/products/search-json/?term=... -> products.product_search_json
-# (JSON for the order_build Product autocomplete)
-product_search_json_url = path(
-    "products/search-json/", products.product_search_json, name="product_search_json"
-)
-
-# GET/POST /djtraders/customer-login/ -> customers.customer_login_view
 customer_login_url = path(
     "customer-login/", customers.customer_login_view, name="customer_login"
 )
 
-# GET /djtraders/customer-logout/ -> customers.customer_logout_view
 customer_logout_url = path(
     "customer-logout/", customers.customer_logout_view, name="customer_logout"
 )
 
-# GET/POST /djtraders/customers/<customer_id>/edit/ -> customers.customer_edit
+supplier_login_url = path("supplier-login/", suppliers.supplier_login_view, name="supplier_login")
+supplier_logout_url = path("supplier-logout/", suppliers.supplier_logout_view, name="supplier_logout")
+# endregion
+
+# region Customer List page
+customer_list_url = path("customers/", customers.customer_list, name="customer_list")
+# endregion
+
+# region Customer Create page
+customer_create_url = path("customers/create/", customers.customer_create, name="customer_create")
+# endregion
+
+# region Customer Detail page
+# region [WHY] "me" instead of the customer's ID
+# A logged-in customer's own page is customers/me/: the view reads the ID from the session,
+# so the address bar never shows it. It must come before customer_detail_url, or
+# <str:customer_id> would match the word "me".
+# endregion
+customer_me_url = path("customers/me/", customers.customer_me, name="customer_me")
+
+customer_detail_url = path(
+    "customers/<str:customer_id>/", customers.customer_detail, name="customer_detail"
+)
+
+# Tab fragments: the Customer Detail page loads each one by AJAX when its tab is shown.
+customer_dashboard_url = path(
+    "customers/<str:customer_id>/dashboard/",
+    customers.customer_dashboard, name="customer_dashboard",
+)
+customer_annual_chart_url = path(
+    "customers/<str:customer_id>/annual-chart/",
+    customers.customer_annual_chart, name="customer_annual_chart",
+)
+customer_monthly_chart_url = path(
+    "customers/<str:customer_id>/monthly-chart/",
+    customers.customer_monthly_chart, name="customer_monthly_chart",
+)
+# region [CONCEPT] the Recommendations tab's two routes
+# recommendations/ returns the tab's cards. pairs-chart/?product=Geitost returns just the chart
+# the Bought Together dropdown asks for, as an HTML fragment that replaces the old chart.
+# endregion
+customer_recommendations_url = path(
+    "customers/<str:customer_id>/recommendations/",
+    customers.customer_recommendations, name="customer_recommendations",
+)
+customer_pairs_chart_url = path(
+    "customers/<str:customer_id>/pairs-chart/",
+    customers.customer_pairs_chart, name="customer_pairs_chart",
+)
+# region [CONCEPT] the Ask tab's routes
+# ask/ returns the tab itself. ask/answer/ takes a question or a button (POST) and returns the
+# Answer and Tool Calls cards. ask/write/ asks the language model to explain a result or draft a
+# reorder note from it. ask/new/ forgets the earlier questions. ask/confirm/ carries out a change
+# the assistant proposed, and only runs after the customer clicks Confirm.
+# endregion
+customer_ask_url = path(
+    "customers/<str:customer_id>/ask/", agent.customer_ask, name="customer_ask",
+)
+customer_ask_answer_url = path(
+    "customers/<str:customer_id>/ask/answer/",
+    agent.customer_ask_answer, name="customer_ask_answer",
+)
+customer_ask_write_url = path(
+    "customers/<str:customer_id>/ask/write/",
+    agent.customer_ask_write, name="customer_ask_write",
+)
+customer_ask_new_url = path(
+    "customers/<str:customer_id>/ask/new/",
+    agent.customer_ask_new, name="customer_ask_new",
+)
+customer_ask_confirm_url = path(
+    "customers/<str:customer_id>/ask/confirm/",
+    agent.customer_ask_confirm, name="customer_ask_confirm",
+)
+customer_info_url = path(
+    "customers/<str:customer_id>/info/",
+    customers.customer_info, name="customer_info",
+)
+customer_orders_url = path(
+    "customers/<str:customer_id>/orders/",
+    customers.customer_orders, name="customer_orders",
+)
+
+order_create_url = path(
+    "customers/<str:customer_id>/orders/create/", orders.order_create, name="order_create"
+)
+# endregion
+
+# region Customer Edit page
 customer_edit_url = path(
     "customers/<str:customer_id>/edit/",
     customers.customer_edit,
     name="customer_edit",
 )
 
-# POST /djtraders/customers/<customer_id>/delete/ -> customers.customer_delete
 customer_delete_url = path(
     "customers/<str:customer_id>/delete/", customers.customer_delete, name="customer_delete"
 )
+# endregion
+
+# region Employee Detail page
+employee_me_url = path("employees/me/", employees.employee_me, name="employee_me")
 
 employee_detail_url = path(
     "employees/<int:employee_id>/", employees.employee_detail, name="employee_detail"
 )
 
-# GET /djtraders/employees/<id>/dashboard/, /info/, /list/ -> employees.employee_dashboard,
-# employee_info, employee_list (HTML fragments that employee_detail.html's tab
-# control loads by AJAX; /list/ is managers only)
+# Tab fragments: the Employee Detail page loads each one by AJAX (the list tab is for managers only).
 employee_dashboard_url = path(
     "employees/<int:employee_id>/dashboard/", employees.employee_dashboard, name="employee_dashboard"
-)
-# Extra Credit 2 -- the employee's Buy It Again call list (Show Top)
-employee_buy_again_chart_url = path(
-    "employees/<int:employee_id>/buy-again/", employees.employee_buy_again_chart, name="employee_buy_again_chart"
 )
 employee_customer_chart_url = path(
     "employees/<int:employee_id>/customer-chart/", employees.employee_customer_chart, name="employee_customer_chart"
@@ -134,80 +173,67 @@ employee_info_url = path(
 employee_list_url = path(
     "employees/<int:employee_id>/list/", employees.employee_list, name="employee_list"
 )
+# endregion
 
-# POST /djtraders/customers/<customer_id>/orders/create/ -> orders.order_create
-order_create_url = path(
-    "customers/<str:customer_id>/orders/create/", orders.order_create, name="order_create"
-)
-
-# GET /djtraders/customers/<customer_id>/orders/build/ -> orders.order_build
+# region Order Build page
 order_build_url = path(
     "customers/<str:customer_id>/orders/build/", orders.order_build, name="order_build"
 )
 
-# POST /djtraders/customers/<customer_id>/orders/add-line/ -> orders.order_add_line (AJAX)
-order_add_line_url = path(
-    "customers/<str:customer_id>/orders/add-line/", orders.order_add_line, name="order_add_line"
-)
-
-# GET /djtraders/customers/<customer_id>/orders/add-card/?category=... -> orders.order_add_card (AJAX)
 order_add_card_url = path(
     "customers/<str:customer_id>/orders/add-card/", orders.order_add_card, name="order_add_card"
 )
 
-# POST /djtraders/customers/<customer_id>/orders/commit/ -> orders.order_commit
-order_commit_url = path(
-    "customers/<str:customer_id>/orders/commit/", orders.order_commit, name="order_commit"
+order_add_line_url = path(
+    "customers/<str:customer_id>/orders/add-line/", orders.order_add_line, name="order_add_line"
 )
 
-# POST /djtraders/customers/<customer_id>/orders/remove-line/<product_id>/
-# -> orders.order_remove_line
 order_remove_line_url = path(
     "customers/<str:customer_id>/orders/remove-line/<int:product_id>/",
     orders.order_remove_line,
     name="order_remove_line",
 )
 
-# POST /djtraders/customers/<customer_id>/orders/clear/
-# -> orders.order_clear_cart
 order_clear_cart_url = path(
     "customers/<str:customer_id>/orders/clear/",
     orders.order_clear_cart,
     name="order_clear_cart",
 )
 
-# POST /djtraders/orders/<order_id>/delete/ -> orders.order_delete
+order_commit_url = path(
+    "customers/<str:customer_id>/orders/commit/", orders.order_commit, name="order_commit"
+)
+
+# JSON for the Order Build page's product autocomplete.
+product_search_json_url = path(
+    "products/search-json/", products.product_search_json, name="product_search_json"
+)
+# endregion
+
+# region Order Detail page
+order_detail_url = path(
+    "orders/<int:order_id>/", orders.order_detail, name="order_detail"
+)
+
 order_delete_url = path(
     "orders/<int:order_id>/delete/", orders.order_delete, name="order_delete"
 )
+# endregion
 
-# GET /djtraders/customers/<id>/dashboard/, /info/, /orders/ -> customers.customer_dashboard,
-# customer_info, customer_orders (HTML fragments that customer_detail.html's
-# tab control loads by AJAX)
-customer_dashboard_url = path(
-    "customers/<str:customer_id>/dashboard/",
-    customers.customer_dashboard, name="customer_dashboard",
-)
-# GET /djtraders/customers/<id>/monthly-chart/?year=2025 -> customers.customer_monthly_chart
-# (the chart the dashboard's year dropdown loads, as an HTML fragment)
-customer_monthly_chart_url = path(
-    "customers/<str:customer_id>/monthly-chart/",
-    customers.customer_monthly_chart, name="customer_monthly_chart",
-)
-customer_info_url = path(
-    "customers/<str:customer_id>/info/",
-    customers.customer_info, name="customer_info",
-)
-customer_orders_url = path(
-    "customers/<str:customer_id>/orders/",
-    customers.customer_orders, name="customer_orders",
-)
+# region Product List page
+product_list_url = path("products/", products.product_list, name="product_list")
+# endregion
 
-# Supplier portal: login/logout, then the supplier page and its three AJAX tabs
-# (suppliers.supplier_login_view / supplier_logout_view / supplier_detail /
-# supplier_info / supplier_orders / supplier_products)
-supplier_login_url = path("supplier-login/", suppliers.supplier_login_view, name="supplier_login")
-supplier_logout_url = path("supplier-logout/", suppliers.supplier_logout_view, name="supplier_logout")
+# region Product Detail page
+product_detail_url = path(
+    "products/<int:product_id>/", products.product_detail, name="product_detail"
+)
+# endregion
+
+# region Supplier Detail page
+supplier_me_url = path("suppliers/me/", suppliers.supplier_me, name="supplier_me")
+
+# The supplier page and its three AJAX tabs.
 supplier_detail_url = path(
     "suppliers/<int:supplier_id>/", suppliers.supplier_detail, name="supplier_detail"
 )
@@ -220,7 +246,14 @@ supplier_orders_url = path(
 supplier_products_url = path(
     "suppliers/<int:supplier_id>/products/", suppliers.supplier_products, name="supplier_products"
 )
+# endregion
 
+# Django's resolver looks for exactly this name; each entry is one of the variables above.
+# region Assignment 3 routes (ported from the finished Assignment 3)
+# Extra Credit 2 -- the employee's Buy It Again call list (Show Top)
+employee_buy_again_chart_url = path(
+    "employees/<int:employee_id>/buy-again/", employees.employee_buy_again_chart, name="employee_buy_again_chart"
+)
 # Assignment 3 -- the customer dashboard's controls (Requirement 2 and
 # additional feature A). Each returns just the HTML for one card's charts.
 customer_category_chart_url = path(
@@ -244,7 +277,6 @@ customer_pace_chart_url = path(
     "customers/<str:customer_id>/dashboard/pace-chart/",
     customers.customer_pace_chart, name="customer_pace_chart",
 )
-
 # Assignment 3 -- the supplier Dashboard tab (Requirements 3 and 4, Extra
 # Credit 1, additional feature B) and the view behind each of its controls.
 supplier_dashboard_url = path(
@@ -288,63 +320,92 @@ supplier_stock_chart_url = path(
     "suppliers/<int:supplier_id>/dashboard/stock-chart/",
     suppliers.supplier_stock_chart, name="supplier_stock_chart",
 )
-
-# region [CONCEPT] why this list must be named "urlpatterns"
-# urlpatterns is the one name Django's URL resolver actually looks for in
-# this module -- it must be called exactly that (not e.g. "urls" or
-# "routes") for the project-level urls.py's include("djtraders.urls") to
-# find these routes at all. Each entry above is just a plain variable
-# (home_url, customer_list_url, ...); this list is what turns them into
-# the app's real, ordered set of routes.
 # endregion
+
 urlpatterns = [
+    # region Home page
     home_url,
-    customer_list_url,
-    product_list_url,
-    customer_create_url,
-    customer_detail_url,
-    order_detail_url,
+    # endregion
+    # region Login and logout
     login_url,
     logout_url,
-    product_detail_url,
-    product_search_json_url,
     customer_login_url,
     customer_logout_url,
+    supplier_login_url,
+    supplier_logout_url,
+    # endregion
+    # region Customer List page
+    customer_list_url,
+    # endregion
+    # region Customer Create page
+    customer_create_url,
+    # endregion
+    # region Customer Detail page
+    customer_me_url,
+    customer_detail_url,
+    customer_dashboard_url,
+    customer_annual_chart_url,
+    customer_monthly_chart_url,
+    customer_recommendations_url,
+    customer_pairs_chart_url,
+    customer_ask_url,
+    customer_ask_answer_url,
+    customer_ask_write_url,
+    customer_ask_new_url,
+    customer_ask_confirm_url,
+    customer_info_url,
+    customer_orders_url,
+    order_create_url,
+    # endregion
+    # region Customer Edit page
     customer_edit_url,
+    customer_delete_url,
+    # endregion
+    # region Employee Detail page
+    employee_me_url,
     employee_detail_url,
     employee_dashboard_url,
+    employee_customer_chart_url,
     employee_team_chart_url,
     employee_breakdown_chart_url,
-    employee_customer_chart_url,
-    employee_buy_again_chart_url,
     employee_revenue_chart_url,
     employee_period_detail_url,
     employee_info_url,
     employee_list_url,
-    customer_delete_url,
-    order_create_url,
+    # endregion
+    # region Order Build page
     order_build_url,
-    order_add_line_url,
     order_add_card_url,
-    order_commit_url,
+    order_add_line_url,
     order_remove_line_url,
     order_clear_cart_url,
+    order_commit_url,
+    product_search_json_url,
+    # endregion
+    # region Order Detail page
+    order_detail_url,
     order_delete_url,
-    customer_dashboard_url,
-    customer_monthly_chart_url,
-    customer_info_url,
-    customer_orders_url,
-    supplier_login_url,
-    supplier_logout_url,
+    # endregion
+    # region Product List page
+    product_list_url,
+    # endregion
+    # region Product Detail page
+    product_detail_url,
+    # endregion
+    # region Supplier Detail page
+    supplier_me_url,
     supplier_detail_url,
     supplier_info_url,
     supplier_orders_url,
     supplier_products_url,
+    # endregion
+    # Assignment 3
+    employee_buy_again_chart_url,
     customer_category_chart_url,
     customer_top_products_chart_url,
-    customer_pace_chart_url,
     customer_buy_again_card_url,
     customer_buy_again_add_url,
+    customer_pace_chart_url,
     supplier_dashboard_url,
     supplier_monthly_chart_url,
     supplier_category_chart_url,
@@ -352,8 +413,8 @@ urlpatterns = [
     supplier_comparison_chart_url,
     supplier_country_chart_url,
     supplier_seasonality_chart_url,
-    supplier_stock_chart_url,
     supplier_prices_url,
     supplier_prices_grid_url,
     supplier_prices_export_url,
+    supplier_stock_chart_url,
 ]

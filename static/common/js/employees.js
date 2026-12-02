@@ -1,7 +1,9 @@
 /**
- * Employees: the employee and leaderboard tables and the dashboard controls
- * that reload one chart. Loaded by base.html after DjangoTraders.js.
+ * Employees: the employee and leaderboard tables and the dashboard controls that reload one
+ * chart. Loaded by base.html after DjangoTraders.js.
  */
+
+// #region Employees tab table
 
 /**
  * The employees list, alphabetical by name (column 0).
@@ -15,9 +17,14 @@ function MakeEmployeesDataTable(tableId) {
     });
 }
 
+// #endregion
+
+
+// #region Employee Leaderboard card
+
 /**
- * The manager's leaderboard: best rank first (column 0), with no search
- * box, paging or "Showing X of Y" text, since the list is short.
+ * The manager's leaderboard: best rank first (column 0), with no search box, paging or
+ * "Showing X of Y" text, since the list is short.
  * @param {string} tableId - selector for the table
  */
 function MakeLeaderboardDataTable(tableId) {
@@ -29,11 +36,15 @@ function MakeLeaderboardDataTable(tableId) {
     });
 }
 
+// #endregion
+
+
+// #region Revenue Breakdown card
+
 /**
- * Employee dashboard: the "Revenue by" dropdown (supplier, product, category),
- * the "Show Top" radio buttons (5, 10, All) and the "Chart" dropdown
- * (Bar, Column, and for a manager Pie) all reload the chart in #dashboard-breakdown. The first
- * chart arrives already drawn.
+ * The "Revenue by" dropdown (supplier, product, category), the "Show Top" radio buttons (5, 10,
+ * All) and the "Chart" dropdown (Bar, Column, and for a manager Pie) all reload the chart in
+ * #dashboard-breakdown. The first chart arrives already drawn.
  * @param {jQuery} $pane - the tab pane that was just loaded
  */
 function ActivateBreakdownControls($pane) {
@@ -43,19 +54,41 @@ function ActivateBreakdownControls($pane) {
     if ($by.length === 0) {
         return;
     }
-    function loadBreakdown() {
-        $.get($by.data("url"), { by: $by.val(), top: $top.filter(":checked").val(), kind: $kind.val() || "bar" })
-            .done(function (html) { $("#dashboard-breakdown").html(html); })
-            .fail(function () { $("#dashboard-breakdown").text("Could not load the chart."); });
+
+    function ShowBreakdownChart(html) {
+        $("#dashboard-breakdown").html(html);
     }
-    $by.on("change", loadBreakdown);
-    $top.on("change", loadBreakdown);
-    $kind.on("change", loadBreakdown);
+
+    function ShowBreakdownChartError() {
+        $("#dashboard-breakdown").text("Could not load the chart.");
+    }
+
+    /** Asks the server for the chart that matches all three controls (employee_breakdown_chart). */
+    function LoadBreakdownChart() {
+        $.get($by.data("url"), { by: $by.val(), top: $top.filter(":checked").val(), kind: $kind.val() || "bar" })
+            .done(ShowBreakdownChart)
+            .fail(ShowBreakdownChartError);
+    }
+
+    function HandleBreakdownChange() {
+        LoadBreakdownChart();
+    }
+
+    // #region Event wiring
+    // What the visitor does -> the function that runs.
+    $by.on("change", HandleBreakdownChange);     // choose Revenue by supplier, product or category
+    $top.on("change", HandleBreakdownChange);    // choose Show Top 5, 10 or All
+    $kind.on("change", HandleBreakdownChange);   // choose the Chart type
+    // #endregion
 }
 
+// #endregion
+
+
+// #region Team Comparison Chart card
+
 /**
- * Employee dashboard: the team comparison chart's "Compare" dropdown (Revenue,
- * Orders, Customers served) reloads the chart in #dashboard-team.
+ * The "Compare" dropdown (Revenue, Orders, Customers served) reloads the chart in #dashboard-team.
  * @param {jQuery} $pane - the tab pane that was just loaded
  */
 function ActivateTeamComparison($pane) {
@@ -64,16 +97,36 @@ function ActivateTeamComparison($pane) {
         return;
     }
     const $measure = $controls.find("#team-measure");
-    $measure.on("change", function () {
+
+    function ShowTeamChart(html) {
+        $("#dashboard-team").html(html);
+    }
+
+    function ShowTeamChartError() {
+        $("#dashboard-team").text("Could not load the chart.");
+    }
+
+    /** Asks the server for the chart of the chosen measure (employee_team_chart). */
+    function HandleMeasureChange() {
         $.get($controls.data("url"), { measure: $measure.val() })
-            .done(function (html) { $("#dashboard-team").html(html); })
-            .fail(function () { $("#dashboard-team").text("Could not load the chart."); });
-    });
+            .done(ShowTeamChart)
+            .fail(ShowTeamChartError);
+    }
+
+    // #region Event wiring
+    // What the visitor does -> the function that runs.
+    $measure.on("change", HandleMeasureChange);   // choose what to compare
+    // #endregion
 }
 
+// #endregion
+
+
+// #region Top Customers card
+
 /**
- * Employee dashboard: the top-customers "Show Top" radio buttons and "Chart"
- * dropdown (Bar, Column, Pie) reload the chart in #dashboard-customers.
+ * The "Show Top" radio buttons and "Chart" dropdown (Bar, Column, Pie) reload the chart in
+ * #dashboard-customers.
  * @param {jQuery} $pane - the tab pane that was just loaded
  */
 function ActivateCustomerControls($pane) {
@@ -83,20 +136,42 @@ function ActivateCustomerControls($pane) {
     }
     const $top = $controls.find("input[name='customer-top']");
     const $kind = $controls.find("#customer-kind");
-    function loadCustomers() {
-        $.get($controls.data("url"), { top: $top.filter(":checked").val(), kind: $kind.val() })
-            .done(function (html) { $("#dashboard-customers").html(html); })
-            .fail(function () { $("#dashboard-customers").text("Could not load the chart."); });
+
+    function ShowCustomerChart(html) {
+        $("#dashboard-customers").html(html);
     }
-    $top.on("change", loadCustomers);
-    $kind.on("change", loadCustomers);
+
+    function ShowCustomerChartError() {
+        $("#dashboard-customers").text("Could not load the chart.");
+    }
+
+    /** Asks the server for the chart that matches both controls (employee_customer_chart). */
+    function LoadCustomerChart() {
+        $.get($controls.data("url"), { top: $top.filter(":checked").val(), kind: $kind.val() })
+            .done(ShowCustomerChart)
+            .fail(ShowCustomerChartError);
+    }
+
+    function HandleCustomerChange() {
+        LoadCustomerChart();
+    }
+
+    // #region Event wiring
+    // What the visitor does -> the function that runs.
+    $top.on("change", HandleCustomerChange);    // choose Show Top 5, 10 or All
+    $kind.on("change", HandleCustomerChange);   // choose the Chart type
+    // #endregion
 }
 
+// #endregion
+
+
+// #region Revenue Over Time card
+
 /**
- * Employee dashboard: the revenue-over-time card. "View by" (Year or
- * Month) changes the chart in #dashboard-revenue. The year dropdown does
- * different things per level: at Month it filters the chart to that year;
- * at Year it is labeled "Details for" and opens a modal for the chosen year.
+ * "View by" (Year or Month) changes the chart in #dashboard-revenue. The year dropdown does
+ * different things per level: at Month it filters the chart to that year; at Year it is labeled
+ * "Details for" and opens a modal for the chosen year.
  * @param {jQuery} $pane - the tab pane that was just loaded
  */
 function ActivateRevenueOverTime($pane) {
@@ -109,53 +184,83 @@ function ActivateRevenueOverTime($pane) {
     const $yearLabel = $controls.find("label[for='revenue-year']");
     const $firstOption = $year.find("option[value='all']");
 
-    function currentLevel() {
+    function GetCurrentLevel() {
         return $level.filter(":checked").val();
     }
 
-    function loadRevenue() {
-        $.get($controls.data("url"), { level: currentLevel(), year: $year.val() })
-            .done(function (html) { $("#dashboard-revenue").html(html); })
-            .fail(function () { $("#dashboard-revenue").text("Could not load the chart."); });
+    function ShowRevenueChart(html) {
+        $("#dashboard-revenue").html(html);
     }
 
-    function showDetails(period) {
+    function ShowRevenueChartError() {
+        $("#dashboard-revenue").text("Could not load the chart.");
+    }
+
+    /** Asks the server for the chart of the chosen level and year (employee_revenue_chart). */
+    function LoadRevenueChart() {
+        $.get($controls.data("url"), { level: GetCurrentLevel(), year: $year.val() })
+            .done(ShowRevenueChart)
+            .fail(ShowRevenueChartError);
+    }
+
+    /** Opens the Details modal for one period (employee_period_detail). */
+    function LoadPeriodDetails(period) {
         const $modal = $("#revenue-modal");
         // A modal left inside a tab pane can end up behind its backdrop.
         if ($modal.parent()[0] !== document.body) {
             $modal.appendTo("body");
         }
 
-        function showModal(html) {
+        function ResizePlot() {
+            Plotly.Plots.resize(this);
+        }
+
+        /** A chart drawn while hidden has no width; resize it once the modal is open. */
+        function HandleModalShown() {
+            $modal.find(".js-plotly-plot").each(ResizePlot);
+        }
+
+        function ShowDetailsModal(html) {
             $("#revenue-modal-content").html(html);
-            // A chart drawn while hidden has no width; resize it once the modal is open.
-            $modal.one("shown.bs.modal", function () {
-                $modal.find(".js-plotly-plot").each(function () { Plotly.Plots.resize(this); });
-            });
+            $modal.one("shown.bs.modal", HandleModalShown);
             bootstrap.Modal.getOrCreateInstance($modal[0]).show();
         }
 
+        function ShowDetailsError() {
+            ShowDetailsModal("<div class='modal-body'>Could not load the details.</div>");
+        }
+
         $.get($controls.data("detail-url"), { period: period })
-            .done(showModal)
-            .fail(function () { showModal("<div class='modal-body'>Could not load the details.</div>"); });
+            .done(ShowDetailsModal)
+            .fail(ShowDetailsError);
     }
 
-    $level.on("change", function () {
-        const atYear = currentLevel() === "year";
+    /** Changing the level relabels the year dropdown, resets it, and reloads the chart. */
+    function HandleLevelChange() {
+        const atYear = GetCurrentLevel() === "year";
         $yearLabel.text(atYear ? "Details for" : "Year");
         $firstOption.text(atYear ? "Choose a year" : "All years");
         $year.val("all");
-        loadRevenue();
-    });
+        LoadRevenueChart();
+    }
 
-    $year.on("change", function () {
-        if (currentLevel() === "year") {
+    /** At Year level a chosen year opens its Details modal; at Month level it filters the chart. */
+    function HandleYearChange() {
+        if (GetCurrentLevel() === "year") {
             if ($year.val() !== "all") {
-                showDetails($year.val());
+                LoadPeriodDetails($year.val());
                 $year.val("all");
             }
             return;
         }
-        loadRevenue();
-    });
+        LoadRevenueChart();
+    }
+
+    // #region Event wiring
+    // What the visitor does -> the function that runs.
+    $level.on("change", HandleLevelChange);   // choose View by Year or Month
+    $year.on("change", HandleYearChange);     // choose a year
+    // #endregion
 }
+
+// #endregion

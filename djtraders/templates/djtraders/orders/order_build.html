@@ -1,19 +1,8 @@
 <!--
-    The shopping cart page (order_build view). No Order row exists until commit:
-    the cart is request.session["cart"], a plain {product_id: {quantity, discount}}
-    dict that _cart_lines (views/orders.py) turns into display-ready lines.
-    Context: customer, cart_lines, cart_total.
-
-    Cart Items is a plain table, not a DataTable, because JS adds and replaces
-    rows and DataTables does not handle that well. The Add to Cart card is its
-    own partial (_order_add_card.html); AddOrderLineItem (orders.js) submits it
-    by AJAX and swaps in the new row, the total and a fresh card.
-
-    The Place Order card prefills its ship_* fields from the customer's address,
-    but they stay editable, so one order can ship elsewhere without changing the
-    customer's record. Commit (order_commit) is a separate POST and the only
-    point where anything here is written to the database. It requires an
-    employee, a business rule rather than a database one, and re-checks stock.
+    The shopping cart page (order_build view). No Order row exists until commit: the cart is request.session["cart"],
+    which _cart_lines (views/orders.py) turns into display-ready lines. Cart Items is a plain table because JS adds and
+    replaces rows. The Add to Cart card is its own partial; AddOrderLineItem (orders.js) submits it by AJAX. Commit
+    (order_commit) is a separate POST and the only point where anything here is written to the database.
 -->
 {% extends "common/base.html" %}
 {% load humanize %}
@@ -91,7 +80,7 @@
                     <div class="alert alert-danger">{{ commit_form.non_field_errors }}</div>
                 {% endif %}
                 {% if stock_errors %}
-                    <!-- order_commit's stock re-check refused the order; the cart is untouched, so fix a quantity (or remove a line) and commit again. -->
+                    <!-- order_commit's stock re-check refused the order; the cart is untouched, so fix a quantity and commit again. -->
                     <div class="alert alert-danger">
                         {% for stock_error in stock_errors %}
                             <div>{{ stock_error }}</div>
@@ -100,7 +89,7 @@
                 {% endif %}
                 <form method="post" action="{% url 'djtraders:order_commit' customer.customer_id %}">
                     {% csrf_token %}
-                    <!-- Three sections (Ship To, Shipping Address, Order Handling) share one form, so a single POST submits every field. -->
+                    <!-- Three sections share one form, so a single POST submits every field. -->
                     <div class="mb-2 fw-bold">Ship To</div>
                     <div class="mb-3">
                         <label for="{{ commit_form.ship_name.id_for_label }}" class="form-label">Name</label>

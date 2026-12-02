@@ -1,13 +1,16 @@
 """
-Chart helpers: they turn order lines into pandas DataFrames and DataFrames into
-Plotly chart HTML, so the customer, employee and supplier pages all draw their
-charts the same way. A model method (for example Customer.annual_orders_plot)
-pulls its order lines out of the database with lines_frame, groups them with
-pandas, and hands the result to bar_figure or line_figure.
+Chart helpers: they turn order lines into pandas DataFrames and DataFrames into Plotly chart HTML, so every
+page draws its charts the same way. A model method (for example Customer.annual_orders_plot) pulls its order
+lines with lines_frame, groups them with pandas, and hands the result to bar_figure or line_figure.
 
-Revenue is each line's unit_price * quantity * (1 - discount), the same formula
-as OrderDetail.line_total -- not Product.unit_price, which is today's list price
-and ignores discounts and any price change since the order was placed.
+The Assignment 3 helpers at the end of the file draw the shared dashboard cards:
+category_charts (revenue and unit share by category), top_products_chart and
+monthly_chart (twelve months, with the trend stopping at the last date with data,
+through bar_figure's trend_points). lines_frame also carries customer_country for the
+supplier's Sales by Country card.
+
+Revenue is each line's unit_price * quantity * (1 - discount), the same formula as OrderDetail.line_total,
+not Product.unit_price, which is today's list price and ignores discounts.
 """
 
 import calendar
@@ -19,25 +22,21 @@ import plotly.graph_objects as go
 from plotly.colors import qualitative
 
 # region [WHY] one fixed color per bar
-# A bar chart gives each x value its own color, picked by position in a stable
-# ordering (bar_figure), so the same category or product keeps its color in every
-# chart. With more bars than colors, the colors repeat. Any of Plotly's built-in
-# qualitative palettes works here; see https://plotly.com/python/colors/
+# Each bar's color is picked by its name's position in a stable ordering (bar_figure), so the same
+# category or product keeps its color in every chart; with more bars than colors, the colors repeat.
 # endregion
 CHART_COLORS = qualitative.Set3
+
+# The dashed trend lines of the Revenue by Month chart, one per ml.py method: the name in the legend and a
+# color that stays distinct from the bars.
+TREND_NAMES = {"line": "Straight line", "forest": "Random forest", "average": "3-month average"}
+TREND_COLORS = {"line": "#444444", "forest": "#d55e00", "average": "#0072b2"}
 
 
 def lines_frame(lines):
     """
-    Turns a queryset of OrderDetail rows into a DataFrame, one row per line, with
-    the columns the charts group on: order_id, order_date, year, month,
-    product_name, category_name, customer_name, customer_country, quantity and
-    revenue (empty when there are no lines). .values() asks the database for
-    just those columns as plain dicts instead of building a model object per row.
-
-    Assignment 3, Requirement 4 (S2, "Where do my sales come from?") added
-    customer_country, the ordering customer's country. It is only ever grouped
-    and counted by country, never shown next to a customer's name.
+    Turns a queryset of OrderDetail rows into a DataFrame, one row per line, with the columns the charts group
+    on (order_id, order_date, year, month, product_name, category_name, customer_name, quantity, revenue).
     """
     rows = lines.values(
         "order_id",
@@ -71,13 +70,8 @@ def lines_frame(lines):
 
 
 def figure_html(figure):
-    """
-    Turns a Plotly figure into an HTML <div> plus the small <script> that draws
-    it. include_plotlyjs=False leaves the ~4 MB plotly.js library out of every
-    chart; the page loads it once itself.
-    """
-    # The chart title is styled like a card title in the page (Bootstrap's h5: 20px, dark
-    # text, flush left in the card), so a chart and an HTML card heading look alike.
+    """Turns a Plotly figure into an HTML <div> plus the <script> that draws it; the page loads plotly.js once, so each chart leaves it out."""
+    # The title is styled like a card title (an h5: 20px, dark, flush left) so charts and HTML cards look alike.
     figure.update_layout(
         template="plotly_white", margin={"l": 40, "r": 20, "t": 50, "b": 40},
         title={"x": 0, "xref": "container", "xanchor": "left", "font": {"size": 20, "color": "#212529", "family": '"Segoe UI", Tahoma, "Trebuchet MS", sans-serif'}},
@@ -92,28 +86,14 @@ def _color_map(names):
 
 
 def bar_figure(data, category, value, title, labels, color_names=None,
-               horizontal=False, height=None, trend=True, text=None, hover=None,
-               trend_points=None):
+               horizontal=False, height=None, trend=True, text=None, hover=None, trends=None, trend_points=None):
     """
-    Builds one bar chart with Plotly Express: a bar per row of data, each bar its
-    own color (CHART_COLORS) and labeled with its value, plus (trend=True) a
-    dashed least-squares trend line over the bars.
-
-    data is a DataFrame already in display order; category is the column of bar
-    names and value the column of bar lengths. labels names the axes, and
-    color_names is the full set of names to take colors from, so a chart showing
-    only the top ten products keeps the colors it has in a chart showing all of
-    them.
-
-    The trend line (np.polyfit, degree 1, clamped at zero) says something about
-    time-ordered bars such as months or years; bars sorted by size pass
-    trend=False. trend_points (Assignment 3) fits and draws the trend over only
-    the first N bars: a monthly chart of the current year passes the number of
-    months the data covers, so months that have not happened yet (shown as $0)
-    do not drag the line down as if sales had collapsed. text replaces the bar labels, and hover replaces the hover box's
-    text (one string per bar, with <br> for line breaks). height is always
-    explicit: left unset, Plotly sizes to its container, and inside an
-    equal-height card the chart would collapse.
+    Builds one bar chart with Plotly Express: a bar per row of data, each in its own color and labeled with its
+    value, plus (trend=True) a dashed trend line. data is a DataFrame already in display order; color_names is
+    the full set of names to take colors from, so a top-ten chart keeps the colors of the full list. The trend
+    line suits time-ordered bars (months, years); bars sorted by size pass trend=False. text and hover replace
+    the bar labels and hover text. trends replaces the straight line with other lines: a list of (name, values,
+    color), one value per bar. height is always explicit: unset, Plotly sizes to its container and would collapse.
     """
     colors = _color_map(data[category] if color_names is None else color_names)
     names = list(data[category])
@@ -126,8 +106,7 @@ def bar_figure(data, category, value, title, labels, color_names=None,
     figure = px.bar(data, x=x, y=y, orientation="h" if horizontal else "v",
                     title=title, labels=labels, height=height or 420)
 
-    # One color per bar, a label at the end of each bar, and a hover box that shows
-    # the bar's name and label (without a hovertemplate Plotly prints raw axis numbers).
+    # One color per bar, a label at its end, and a hover box with the bar's name and label.
     tip = "<b>%{y}</b><br>%{text}<extra></extra>" if horizontal else "<b>%{x}</b><br>%{text}<extra></extra>"
     figure.update_traces(
         marker_color=[colors[name] for name in names], text=text, textposition="outside",
@@ -135,23 +114,23 @@ def bar_figure(data, category, value, title, labels, color_names=None,
         hovertemplate="%{customdata}<extra></extra>" if hover is not None else tip,
     )
 
-    trend_names, trend_values = names, values
-    if trend_points is not None:
-        trend_names, trend_values = names[:trend_points], values[:trend_points]
-    if trend and len(trend_values) >= 2:
-        slope, intercept = np.polyfit(np.arange(len(trend_values)), trend_values, 1)
-        fitted = list(np.maximum(slope * np.arange(len(trend_values)) + intercept, 0))
-        prefix = "" if value == "quantity" else "$"
-        line = {"mode": "lines", "name": "Trend", "line": {"color": "#444444", "width": 2, "dash": "dash"},
-                "hovertemplate": "Trend: " + prefix + "%{y:,.0f}<extra></extra>"}
-        figure.add_scatter(**({"x": fitted, "y": trend_names} if horizontal else {"x": trend_names, "y": fitted}), **line)
+    prefix = "" if value == "quantity" else "$"
+    # trend_points (Assignment 3): fit and draw the straight trend over only the first trend_points bars, so a
+    # year still in progress does not drag the line down with months that have no data yet.
+    fit_values = list(values)[:trend_points] if trend_points is not None else values
+    if trends is None and trend and len(fit_values) >= 2:
+        slope, intercept = np.polyfit(np.arange(len(fit_values)), fit_values, 1)
+        trends = [("Trend", list(np.maximum(slope * np.arange(len(fit_values)) + intercept, 0)), "#444444")]
+    for trend_name, trend_values, trend_color in trends or []:
+        line = {"mode": "lines", "name": trend_name, "line": {"color": trend_color, "width": 2, "dash": "dash"},
+                "hovertemplate": trend_name + ": " + prefix + "%{y:,.0f}<extra></extra>"}
+        trend_names = list(names)[:len(trend_values)]
+        figure.add_scatter(**({"x": trend_values, "y": trend_names} if horizontal else {"x": trend_names, "y": trend_values}), **line)
 
-    # Stretch the value axis past the longest bar so the labels fit; long labels
-    # ("$56,526 (10.7%)") need more room than short ones.
+    # Stretch the value axis past the longest bar so the labels fit; long labels need more room.
     room = 1.25 if max(len(label) for label in text) <= 8 else 1.55
     if not horizontal and room > 1.25:
-        # Plotly shrinks a label that is wider than its bar (constraintext), which makes
-        # long labels on narrow columns unreadable; tilt them and let them overhang.
+        # Plotly shrinks a label wider than its bar, so tilt long labels and let them overhang.
         figure.update_traces(textangle=-45, constraintext="none", textfont_size=13, selector={"type": "bar"})
         room = 1.9
         figure.update_xaxes(range=[-0.9, len(names) - 0.4])  # room at the left so the first label clears the axis
@@ -164,16 +143,9 @@ def bar_figure(data, category, value, title, labels, color_names=None,
 
 def line_figure(data, x, y, title, labels, height=360, hover=None):
     """
-    Builds one line chart with Plotly Express, with a marker on each point, for
-    values in time order such as revenue by month (bars suit separate groups, a
-    line suits a sequence). data is a DataFrame already in time order; x is the
-    column of point names and y the column of values.
-
-    The line is smoothed (line_shape="spline"), so between two markers it can dip
-    a little; the markers stay on the real values. Like bar_figure it takes hover
-    text and ends in figure_html. The value axis starts at zero so a quiet month
-    looks quiet, and the x names are categories so Plotly keeps them in the order
-    given.
+    Builds one line chart with Plotly Express, a marker on each point, for values in time order such as revenue
+    by month (a line suits a sequence, bars suit separate groups). The line is smoothed, so it can dip a little
+    between markers; the markers stay on the real values. The value axis starts at zero.
     """
     figure = px.line(data, x=x, y=y, markers=True, line_shape="spline", title=title, labels=labels, height=height)
     figure.update_traces(line={"color": CHART_COLORS[0], "width": 3, "smoothing": 0.8}, marker={"size": 7},
@@ -184,11 +156,7 @@ def line_figure(data, x, y, title, labels, height=360, hover=None):
 
 
 def top_with_other(data, category, value, count):
-    """
-    The `count` largest rows of data by value, largest first, plus one "Other" row
-    adding up the rest when there are any. A pie is only readable with a few
-    slices, so pie_figure is fed this.
-    """
+    """The `count` largest rows of data by value plus one "Other" row adding up the rest, so a pie has few slices."""
     ordered = data.sort_values(value, ascending=False)
     top = ordered.head(count)
     if len(ordered) > count:
@@ -199,10 +167,8 @@ def top_with_other(data, category, value, count):
 
 def pie_figure(data, category, value, title, color_names=None, height=420):
     """
-    Builds one pie chart with Plotly Express: a slice per row of data, colored like
-    the bar charts (a name keeps its color; "Other" is gray) and labeled with its
-    percent. The hover box shows the name, its dollars and its percent, so value
-    should be a dollar amount. Use top_with_other first so there are few slices.
+    Builds one pie chart with Plotly Express, colored like the bar charts ("Other" is gray) and labeled with its
+    percent; the hover box shows the name, dollars and percent. Feed it top_with_other first.
     """
     colors = _color_map(data[category] if color_names is None else color_names)
     colors["Other"] = "lightgray"
@@ -213,18 +179,9 @@ def pie_figure(data, category, value, title, color_names=None, height=420):
     return figure_html(figure)
 
 
+# region Assignment 3 chart helpers (ported from the finished Assignment 3)
 
-# ==========================================================================
-# Assignment 3 -- chart helpers shared by the customer and supplier
-# dashboards. Each takes one portal's order lines as a lines_frame()
-# DataFrame (already limited to that customer's or supplier's own lines by
-# the model method that calls it), groups it with pandas and returns chart
-# HTML -- or None when there is nothing to draw, so the card template can
-# show a short message instead of an error.
-# ==========================================================================
 
-# Muted gray for a "team" or "average" series, matching the "Team average"
-# bar of the provided team comparison chart.
 TEAM_COLOR = "#5f6b76"
 
 
@@ -356,3 +313,6 @@ def monthly_chart(frame, year, horizon, title="Revenue by month"):
         monthly, "month", "revenue", title,
         {"month": "Month", "revenue": "Revenue ($)"}, hover=hover, trend_points=trend_points,
     )
+
+
+# endregion

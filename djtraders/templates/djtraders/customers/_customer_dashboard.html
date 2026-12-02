@@ -1,4 +1,4 @@
-{# Partial (no base.html) for the Dashboard tab -- customer_dashboard view. Every card covers only this customer's own placed orders. Assignment 3, Requirement 2 added the summary tiles and the category and top-product cards; the On Pace card is additional feature A; Buy It Again is Extra Credit 2. #}
+{# Partial (no base.html) for the Dashboard tab -- customer_dashboard view. Every card covers only this customer's own placed orders. Revenue by Year and by Month come with the course code (their Trend menus from Assignment 4); Assignment 3, Requirement 2 added the summary tiles and the category and top-product cards; the On Pace card is additional feature A; Buy It Again is Extra Credit 2 (_customer_buy_it_again.html, named so it does not clash with the Recommendations tab's _customer_buy_again.html). #}
 {% if summary %}
     {% include "djtraders/dashboards/_summary_tiles.html" %}
     {# Row 1: the two provided charts. #}
@@ -24,7 +24,11 @@
     </div>
     {# Row 5: Extra Credit 2, Buy It Again -- the products this customer is overdue to reorder. #}
     <div class="mb-3">
-        {% include "djtraders/customers/_customer_buy_again.html" %}
+        {% include "djtraders/customers/_customer_buy_it_again.html" %}
+    </div>
+    {# Row 6: Price Watch -- products whose price changed since this customer's latest order of them. #}
+    <div class="mb-3">
+        {% include "djtraders/customers/_customer_price_watch.html" %}
     </div>
 {% else %}
     <div class="dt-card">

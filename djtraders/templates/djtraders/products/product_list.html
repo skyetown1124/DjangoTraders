@@ -1,11 +1,7 @@
 <!--
-    The product_list view's template. "products" is a Product queryset filtered
-    by the search bar (product name, category, and a show-all flag that includes
-    discontinued products) through Product.search. Unit Price falls back to a
-    dash when null, and Discontinued shows the is_discontinued property instead
-    of the raw 1 or 0. The Actions column's eye icon links to product_detail.
-    MakeListDataTable (DjangoTraders.js) adds search, sorting and paging to the
-    table; the Category dropdown searches on change.
+    The product_list view's template: "products" is filtered by the search bar through Product.search. Unit Price
+    falls back to a dash when null, and Discontinued shows the is_discontinued property, not the raw 1 or 0.
+    MakeListDataTable (DjangoTraders.js) adds search, sorting and paging to the table.
 -->
 {% extends "common/base.html" %}
 {% load humanize %}
@@ -48,7 +44,7 @@
         </div>
 
         <div class="d-flex gap-2">
-            {# "form" submits product-search-form from outside it, so this button can sit with Reset instead of inside the input row. #}
+            {# form="product-search-form" lets this button submit the form from outside it. #}
             <button type="submit"
                     form="product-search-form"
                     class="btn dt-btn-primary-supplier dt-hover-shadow"
@@ -78,7 +74,6 @@
         </thead>
 
         <tbody>
-            {# Loops over the "products" queryset from the view's context. #}
             {% for product in products %}
                 <tr>
                     <td><a href="{% url 'djtraders:product_detail' product.product_id %}">{{ product.product_name }}</a></td>
@@ -99,7 +94,7 @@
 
 {% block scripts %}
     <script>
-        {# MakeListDataTable also disables sorting on the Actions column, since it holds an icon, not real data. #}
+        {# MakeListDataTable also disables sorting on the Actions column, which holds an icon. #}
         $(function() {
             MakeListDataTable('#product-table');
         });

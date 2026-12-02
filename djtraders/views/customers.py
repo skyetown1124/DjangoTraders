@@ -1,6 +1,19 @@
 """
-Customer pages: the list, the detail page and its three tabs, edit / create /
-deactivate, and the customer login.
+Customer pages: the list, the detail page and its tabs (Dashboard, Recommendations,
+Customer Info, Order History, and Ask when the visitor may use the assistant, see
+agent.py), edit / create / deactivate, and the customer login.
+
+The Dashboard tab (customer_dashboard) holds Revenue by Year and by Month, plus the
+Assignment 3 cards: summary tiles, Revenue by Category, Top Products, On Pace (this
+year's running total against last year's) and Buy It Again, whose Add to Order
+buttons fill the cart (customer_buy_again_add). Each card's controls reload just
+that card through its own chart view. Only an employee or the customer themself
+may open the dashboard (customer_dashboard_denied); the other tabs follow
+customer_tab_denied.
+
+Two "buy again" cards exist on purpose: Buy It Again on the Dashboard
+(Customer.buy_again in models.py, Assignment 3) and Buy Again on the
+Recommendations tab (buy_again.py). Both read the customer's own order dates.
 
 A logged-in customer may only see and edit their own record (and build their own
 cart); an employee may act on any customer's (see access.py).
@@ -8,32 +21,25 @@ cart); an employee may act on any customer's (see access.py).
 
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.contrib import messages
 from django.utils import timezone
 
-from django.contrib import messages
-
+from .. import buy_again, price_watch, recommendations, similar_customers
+from ..charts import bar_figure
 from ..forms import CustomerEditForm, OrderDetailForm
 from ..models import BUY_AGAIN_MIN_ORDERS, BUY_AGAIN_OVERDUE_RATIO, BUY_AGAIN_TOP_CHOICES, Customer
-from .access import (
-    customer_access_denied,
-    customer_dashboard_denied,
-    customer_tab_denied,
-    own_customer_redirect,
-)
+from .access import customer_access_denied, customer_dashboard_denied, customer_tab_denied, own_customer_redirect
 from .controls import BAD, read_choice, read_top, read_year
 
 
+# region Customer List page
 def customer_list(request):
     """
-    The customer list, searchable by company name, contact name, contact title,
-    city and country. The five search values come from GET parameters ("" when
-    not submitted) and Customer.search (models.py) turns them into the filter.
-    Choosing a country narrows the city dropdown to that country's cities.
-
-    A logged-in customer is sent straight to their own page instead
-    (own_customer_redirect); employees and visitors see the full list.
+    The customer list, searchable by company name, contact name, contact title, city and
+    country (Customer.search in models.py). A logged-in customer is sent to their own page
+    instead (own_customer_redirect); employees and visitors see the full list.
     """
-    redirect_response = own_customer_redirect(request, customer_id=None)
+    redirect_response = own_customer_redirect(request)
     if redirect_response:
         return redirect_response
 
@@ -43,8 +49,7 @@ def customer_list(request):
     search_city = request.GET.get("city", "")
     search_country = request.GET.get("country", "")
 
-    # The dropdowns list the distinct, non-blank values on record.
-    # Cities are narrowed to the selected country, if there is one.
+    # The dropdowns list the distinct non-blank values on record; cities narrow to the chosen country.
     cities_queryset = Customer.objects.exclude(city__isnull=True).exclude(city__exact="")
     if search_country:
         cities_queryset = cities_queryset.filter(country=search_country)
@@ -90,60 +95,14 @@ def customer_list(request):
         "search_country": search_country,
     }
     return render(request, "djtraders/customers/customer_list.html", context)
+# endregion
 
 
-def customer_detail(request, customer_id):
-    """
-    A customer's page shell: the header and a Dashboard / Customer Info / Order
-    History tab control. customer_id comes from the URL (see urls.py). A
-    logged-in customer is redirected to their own page if the URL asks for
-    another; employees and visitors may view any customer.
-    """
-    redirect_response = own_customer_redirect(request, customer_id)
-    if redirect_response:
-        return redirect_response
-
-    customer = get_object_or_404(Customer, pk=customer_id)
-
-    # Only the shell is built here; each tab's content comes from one of the
-    # tab views below, loaded by AJAX once the page is open.
-    return render(request, "djtraders/customers/customer_detail.html", {"customer": customer})
-
-
-def customer_edit(request, customer_id):
-    """
-    Edits a customer with CustomerEditForm (forms.py); customer_edit.html draws
-    it with django-crispy-forms. Open to an employee, or to that customer's own
-    login (customer_access_denied).
-    """
-    customer = get_object_or_404(Customer, pk=customer_id)
-
-    if customer_access_denied(request, customer_id):
-        return redirect("djtraders:customer_detail", customer_id=customer_id)
-
-    if request.method == "POST":
-        form = CustomerEditForm(request.POST, instance=customer)
-        if form.is_valid():
-            form.save()
-            return redirect("djtraders:customer_detail", customer_id=customer.customer_id)
-    else:
-        form = CustomerEditForm(instance=customer)
-
-    # ?confirm_delete=1 (the Delete icon on the list) shows an in-page "are you
-    # sure?" prompt instead of the form; its Confirm button posts to customer_delete.
-    confirm_delete = request.GET.get("confirm_delete") == "1"
-
-    context = {"customer": customer, "form": form, "confirm_delete": confirm_delete}
-    return render(request, "djtraders/customers/customer_edit.html", context)
-
-
+# region Customer Create page
 def customer_create(request):
     """
-    Creates a customer on the same page and form as customer_edit, for a Customer
-    that is not in the database yet. Employees only. GET shows a blank form
-    (new_customer=True, so the page says "New Customer"). A valid POST asks
-    Customer.generate_customer_id (models.py) for a new ID built from the company
-    name, saves once, and returns to the list.
+    Creates a customer on the same page and form as customer_edit. Employees only. A valid
+    POST asks Customer.generate_customer_id for a new ID built from the company name.
     """
     if not request.session.get("current_user"):
         return redirect("djtraders:customer_list")
@@ -162,49 +121,62 @@ def customer_create(request):
 
     context = {"customer": form.instance, "form": form, "new_customer": True}
     return render(request, "djtraders/customers/customer_edit.html", context)
+# endregion
 
 
-def customer_delete(request, customer_id):
+# region Customer Detail page
+def customer_me(request):
     """
-    Marks a customer inactive (inactive_date = today) instead of deleting the
-    row, which keeps their order history. Employees only, and POST only because
-    it changes data.
+    The logged-in customer's own page, at customers/me/: the ID comes from the session, not
+    the URL. Without a customer login (an employee or a visitor) it goes to the customer list.
     """
-    if not request.session.get("current_user"):
+    customer_id = request.session.get("customer_id")
+    if not customer_id:
         return redirect("djtraders:customer_list")
 
-    if request.method == "POST":
-        customer = get_object_or_404(Customer, pk=customer_id)
-        customer.inactive_date = timezone.now().date()
-        customer.save()
+    customer = get_object_or_404(Customer, pk=customer_id)
+    return render(request, "djtraders/customers/customer_detail.html", _detail_context(request, customer))
 
-    return redirect("djtraders:customer_list")
+
+def customer_detail(request, customer_id):
+    """
+    A customer's page shell: the header and the tab control. A logged-in customer is
+    redirected to customer_me, even for their own ID; employees and visitors may view any customer.
+    """
+    redirect_response = own_customer_redirect(request)
+    if redirect_response:
+        return redirect_response
+
+    customer = get_object_or_404(Customer, pk=customer_id)
+    return render(request, "djtraders/customers/customer_detail.html", _detail_context(request, customer))
+
+
+def _detail_context(request, customer):
+    """The shell's context: the customer, and can_ask, which shows the Ask tab to an employee or that customer only."""
+    return {
+        "customer": customer,
+        "can_ask": not customer_access_denied(request, customer.customer_id),
+    }
 
 
 # region [CONCEPT] the customer page's tabs are partial pages
-# customer_detail renders only the shell. Each tab's content comes from a view
-# below, fetched by AJAX (LoadPageTab in DjangoTraders.js) and returned as an
-# HTML fragment with no base.html around it. A logged-in customer only gets
-# their own tabs (another customer's gets a 403); employees and visitors may
-# view any customer's.
+# customer_detail renders only the shell. Each tab below returns an HTML fragment that
+# LoadPageTab (DjangoTraders.js) fetches by AJAX; a logged-in customer gets only their own tabs.
 # endregion
 def customer_dashboard(request, customer_id):
     """
-    Dashboard tab: the four summary tiles, revenue by year and by month (the
-    provided charts), revenue and unit share by category, the top products by
-    revenue and by units (Assignment 3, Requirement 2) and the "On pace with
-    last year" card (additional feature A), or a message when there are no
-    placed orders. Only the customer's own login or an employee may see it
-    (customer_dashboard_denied).
+    Dashboard tab: the customer's revenue by year as a chart, or a message when there are no placed orders,
+    plus the Assignment 3 cards: summary tiles, Revenue by Category, Top Products, On Pace and Buy It Again.
+    Assignment 3 rule: only an employee or the customer themself may see it (customer_dashboard_denied).
     """
     if customer_dashboard_denied(request, customer_id):
         return HttpResponse(status=403)
     customer = get_object_or_404(Customer, pk=customer_id)
+
     order_years = customer.order_years()
     category_revenue_plot, category_units_plot = customer.category_plots()
     top_revenue_plot, top_units_plot = customer.top_product_plots(top=10)
     pace_plot, pace = customer.pace_plot(order_years[0], "revenue") if order_years else (None, None)
-
     context = {
         "customer": customer,
         "summary": customer.dashboard_summary(),
@@ -218,15 +190,58 @@ def customer_dashboard(request, customer_id):
         "pace": pace,
         "pace_measures": Customer.PACE_MEASURES,
         **_buy_again_context(customer, None),
+        # Price Watch: products whose price today differs from what this customer last paid (price_watch.py).
+        "price_changes": _price_watch_rows(customer),
+        "price_min_change": price_watch.MIN_CHANGE_PERCENT,
     }
     return render(request, "djtraders/customers/_customer_dashboard.html", context)
 
 
+def _price_watch_rows(customer, top=10):
+    """The Price Watch card's rows: up to top products whose price moved, biggest change first, as dicts (percent_size is the change without its sign)."""
+    changes = price_watch.price_changes(customer._order_lines_frame(), price_watch.current_prices()).head(top)
+    return [dict(row, percent_size=abs(row["percent"])) for row in changes.to_dict("records")]
+
+
+# The trend choices of the Revenue by Month chart, each with the note shown under the chart. The
+# browser sends the key, so a key that is not here is refused.
+TREND_NOTES = {
+    "year": "A straight line through this year's twelve months only.",
+    "line": "A straight line (linear regression) fitted to every month of this customer's history. Months after the last order are its forecast.",
+    "forest": "A random forest fitted to every month. It follows the past months closely because it has seen them; the part to judge is its forecast after the last order.",
+    "average": "The average of the three months up to each month. After the last order it stays at the latest average.",
+    "compare": "The same months with all three methods. Where they disagree, none of them knows which is right.",
+}
+
+
+# The same choices for the Revenue by Year chart; its lines add up twelve monthly values per year.
+ANNUAL_TREND_NOTES = {
+    "year": "A straight line through the yearly bars.",
+    "line": "A straight line (linear regression) fitted to every month, added up for each year. A year still in progress gets a full year of line, so it can sit above its bar.",
+    "forest": "A random forest fitted to every month, added up for each year. It follows the past closely because it has seen it; judge the years after the last order.",
+    "average": "The 3-month average, added up for each year. After the last order it stays at the latest average.",
+    "compare": "All three methods on the same years. Where they disagree, none of them knows which is right.",
+}
+
+
+def customer_annual_chart(request, customer_id):
+    """The Revenue by Year chart (Customer.annual_orders_plot) with the trend line the browser chose, as HTML for #dashboard-annual."""
+    if customer_dashboard_denied(request, customer_id):
+        return HttpResponse(status=403)
+    customer = get_object_or_404(Customer, pk=customer_id)
+    trend = request.GET.get("trend", "year")
+    if trend not in ANNUAL_TREND_NOTES:
+        return HttpResponse("Choose a valid trend.", status=400)
+    plot = customer.annual_orders_plot(trend)
+    if plot is None:
+        return HttpResponse("<p>No orders on record.</p>")
+    return HttpResponse(plot + f'<div class="dt-subtle mt-2">{ANNUAL_TREND_NOTES[trend]}</div>')
+
+
 def customer_monthly_chart(request, customer_id):
     """
-    The dashboard's year dropdown: Customer.orders_placed_plot for ?year=, as
-    just the chart HTML that fills #dashboard-monthly. The year comes from the
-    browser, so it is checked: 400 unless it is one of this customer's order years.
+    The year dropdown's chart (Customer.orders_placed_plot), as HTML for #dashboard-monthly. The
+    year comes from the browser, so it is checked: 400 unless it is one of this customer's order years.
     """
     if customer_dashboard_denied(request, customer_id):
         return HttpResponse(status=403)
@@ -237,10 +252,207 @@ def customer_monthly_chart(request, customer_id):
         return HttpResponse("Choose a valid year.", status=400)
     if year not in customer.order_years():
         return HttpResponse("Choose a valid year.", status=400)
-    plot = customer.orders_placed_plot(year)
-    return HttpResponse(plot or "<p>No orders on record.</p>")
+    trend = request.GET.get("trend", "year")
+    if trend not in TREND_NOTES:
+        return HttpResponse("Choose a valid trend.", status=400)
+    plot = customer.orders_placed_plot(year, trend)
+    if plot is None:
+        return HttpResponse("<p>No orders on record.</p>")
+    return HttpResponse(plot + f'<div class="dt-subtle mt-2">{TREND_NOTES[trend]}</div>')
 
 
+def customer_recommendations(request, customer_id):
+    """
+    Recommendations tab, five cards built from different ideas:
+
+    - You Might Also Like: products this customer has not bought that turn up most often in
+      orders with ones they have (pair counts and lift, recommendations.py).
+    - Customers Like You: products bought by the customers whose orders are most like this
+      customer's (cosine similarity, similar_customers.py).
+    - Buy Again: products the customer orders on a rhythm and is now due for (buy_again.py).
+    - Bought Together: a product dropdown that draws that product's top pairs.
+    - Compared With Chance: the real pairs beside the same method run on shuffled orders.
+
+    Only product names, counts and percentages from all orders are used; no customer is named.
+    A customer with no suggestions (no orders yet) sees the most common pairs overall instead.
+    """
+    if customer_tab_denied(request, customer_id):
+        return HttpResponse(status=403)
+    customer = get_object_or_404(Customer, pk=customer_id)
+
+    # Every placed order line from every customer, read once and shared by the steps below.
+    everyone = recommendations.all_order_lines()
+    on_sale = recommendations.on_sale_names()
+    frame = customer._order_lines_frame()  # this customer's own lines
+
+    # You Might Also Like: score every pair of products, then rank the ones this customer lacks.
+    scored = recommendations.all_scored_pairs(everyone)
+    suggestions = recommendations.recommend_for(frame, scored, top=5, on_sale=on_sale)
+    popular = recommendations.popular_pairs(scored) if suggestions.empty else None
+
+    # Customers Like You: compare this customer's products with every other customer's.
+    like_you = similar_customers.suggestions_for(customer.company_name, everyone, on_sale)
+
+    # Compared With Chance: repeat the pair counting on shuffled orders to see what chance alone finds.
+    chance = recommendations.chance_comparison(everyone, scored)
+
+    # Buy Again: products whose usual gap between orders has passed, measured from the newest order.
+    again = buy_again.due_again(frame, buy_again.latest_order_date(), on_sale=on_sale)
+
+    # The dropdown offers the products on sale that appear in a kept pair, starting on the customer's most-bought.
+    pair_products = sorted(set(scored["product_name"]) & on_sale)
+    start = pair_products[0] if pair_products else ""
+    if not frame.empty:
+        favourites = frame["product_name"].value_counts()
+        start = next((name for name in favourites.index if name in pair_products), start)
+
+    context = {
+        "customer": customer,
+        "suggestions": suggestions.round(2).to_dict("records"),
+        "popular": popular.to_dict("records") if popular is not None else None,
+        "like_you": like_you.to_dict("records"),
+        "like_you_similarity": similar_customers.neighbour_similarity(customer.company_name, everyone),
+        "has_orders": not frame.empty,
+        "chance": chance,
+        "buy_again": again.to_dict("records"),
+        "buy_again_min_orders": buy_again.MIN_ORDERS,
+        "pair_products": pair_products,
+        "start_product": start,
+        "min_orders": recommendations.MIN_ORDERS,
+        "similar_count": similar_customers.SIMILAR_COUNT,
+        "min_customers": similar_customers.MIN_CUSTOMERS,
+    }
+    return render(request, "djtraders/customers/_customer_recommendations.html", context)
+
+
+def customer_pairs_chart(request, customer_id):
+    """
+    The Bought Together dropdown's chart: the products most often ordered with ?product=, as HTML
+    for #pairs-chart. The product comes from the browser, so it is checked: 400 unless the dropdown offers it.
+    """
+    if customer_tab_denied(request, customer_id):
+        return HttpResponse(status=403)
+    get_object_or_404(Customer, pk=customer_id)
+
+    scored = recommendations.all_scored_pairs()
+    product = request.GET.get("product", "")
+    offered = set(scored["product_name"]) & recommendations.on_sale_names()
+    if product not in offered:
+        return HttpResponse("Choose a valid product.", status=400)
+
+    top = recommendations.top_pairs_for(product, scored)
+    chart = bar_figure(
+        top.iloc[::-1], "product_name_other", "orders_together",
+        f"Most often ordered with {product}",
+        {"product_name_other": "Product", "orders_together": "Orders together"},
+        horizontal=True, trend=False, height=120 + 45 * len(top),
+        text=[f"{n} orders" for n in top.iloc[::-1]["orders_together"]],
+    )
+    return HttpResponse(chart)
+
+
+def customer_info(request, customer_id):
+    """Customer Info tab: the contact details and the Order Summary card, with Start New Order for an employee or the customer."""
+    if customer_tab_denied(request, customer_id):
+        return HttpResponse(status=403)
+    customer = get_object_or_404(Customer, pk=customer_id)
+
+    # order_set is the reverse accessor for this customer's orders; no order_date means an unplaced cart.
+    orders = customer.order_set.filter(order_date__isnull=False)
+    total_quantity = sum(
+        line.quantity for order in orders for line in order.orderdetail_set.all()
+    )
+    total_revenue = sum(order.order_total for order in orders)
+
+    context = {
+        "customer": customer,
+        "total_quantity": total_quantity,
+        "total_revenue": total_revenue,
+        "can_start_order": not customer_access_denied(request, customer.customer_id),
+    }
+    return render(request, "djtraders/customers/_customer_info.html", context)
+
+
+def customer_orders(request, customer_id):
+    """Order History tab: the customer's placed orders, newest first, in a DataTable."""
+    if customer_tab_denied(request, customer_id):
+        return HttpResponse(status=403)
+    customer = get_object_or_404(Customer, pk=customer_id)
+    orders = customer.order_set.filter(order_date__isnull=False).order_by("-order_date")
+    return render(request, "djtraders/customers/_customer_orders.html", {
+        "customer": customer,
+        "orders": orders,
+    })
+# endregion
+
+
+# region Customer Edit page
+def customer_edit(request, customer_id):
+    """Edits a customer with CustomerEditForm, for an employee or that customer's own login."""
+    customer = get_object_or_404(Customer, pk=customer_id)
+
+    if customer_access_denied(request, customer_id):
+        return redirect("djtraders:customer_detail", customer_id=customer_id)
+
+    if request.method == "POST":
+        form = CustomerEditForm(request.POST, instance=customer)
+        if form.is_valid():
+            form.save()
+            return redirect("djtraders:customer_detail", customer_id=customer.customer_id)
+    else:
+        form = CustomerEditForm(instance=customer)
+
+    # ?confirm_delete=1 shows an in-page "are you sure?" prompt whose Confirm button posts to customer_delete.
+    confirm_delete = request.GET.get("confirm_delete") == "1"
+
+    context = {"customer": customer, "form": form, "confirm_delete": confirm_delete}
+    return render(request, "djtraders/customers/customer_edit.html", context)
+
+
+def customer_delete(request, customer_id):
+    """Marks a customer inactive (inactive_date = today) instead of deleting the row, so their order history stays. Employees only, POST only."""
+    if not request.session.get("current_user"):
+        return redirect("djtraders:customer_list")
+
+    if request.method == "POST":
+        customer = get_object_or_404(Customer, pk=customer_id)
+        customer.inactive_date = timezone.now().date()
+        customer.save()
+
+    return redirect("djtraders:customer_list")
+# endregion
+
+
+# region Login and logout
+def customer_login_view(request):
+    """Customer login (Customer.authenticate). Landing here first logs out whoever was logged in, so there is only ever one login."""
+    request.session.pop("current_user", None)
+    request.session.pop("customer_id", None)
+    request.session.pop("supplier_id", None)
+
+    error = None
+    if request.method == "POST":
+        customer_id = request.POST.get("customer_id", "")
+        password = request.POST.get("password", "")
+        customer = Customer.authenticate(customer_id, password)
+        if customer is not None:
+            request.session["customer_id"] = customer.customer_id
+            return redirect("djtraders:customer_me")
+        error = "Incorrect customer/password combination."
+
+    customers = Customer.objects.order_by("company_name")
+    context = {"customers": customers, "error": error}
+    return render(request, "djtraders/customers/customer_login.html", context)
+
+
+def customer_logout_view(request):
+    """Clears "customer_id" from the session and returns to the home page."""
+    request.session.pop("customer_id", None)
+    return redirect("djtraders:home")
+# endregion
+
+
+# region Assignment 3 additions (ported from the finished Assignment 3)
 def customer_category_chart(request, customer_id):
     """
     The Revenue by Category card's Year dropdown (Requirement 2): both category
@@ -294,76 +506,6 @@ def customer_pace_chart(request, customer_id):
         return HttpResponse("Choose a valid measure and year.", status=400)
     pace_plot, pace = customer.pace_plot(year, measure)
     return render(request, "djtraders/customers/_customer_pace_body.html", {"pace_plot": pace_plot, "pace": pace})
-
-
-def customer_info(request, customer_id):
-    """
-    Customer Info tab: the contact details and the Order Summary card, with its
-    Start New Order button for an employee or the customer's own login.
-    """
-    if customer_tab_denied(request, customer_id):
-        return HttpResponse(status=403)
-    customer = get_object_or_404(Customer, pk=customer_id)
-
-    # order_set is the reverse accessor for this customer's orders. An order with
-    # no order_date is a cart that was never committed, so it is left out.
-    orders = customer.order_set.filter(order_date__isnull=False)
-    total_quantity = sum(
-        line.quantity for order in orders for line in order.orderdetail_set.all()
-    )
-    total_revenue = sum(order.order_total for order in orders)
-
-    context = {
-        "customer": customer,
-        "total_quantity": total_quantity,
-        "total_revenue": total_revenue,
-        "can_start_order": not customer_access_denied(request, customer.customer_id),
-    }
-    return render(request, "djtraders/customers/_customer_info.html", context)
-
-
-def customer_orders(request, customer_id):
-    """Order History tab: the customer's placed orders, newest first, in a DataTable."""
-    if customer_tab_denied(request, customer_id):
-        return HttpResponse(status=403)
-    customer = get_object_or_404(Customer, pk=customer_id)
-    orders = customer.order_set.filter(order_date__isnull=False).order_by("-order_date")
-    return render(request, "djtraders/customers/_customer_orders.html", {
-        "customer": customer,
-        "orders": orders,
-    })
-
-
-def customer_login_view(request):
-    """
-    Customer login: pick a company from a dropdown (Customer.authenticate,
-    models.py). On success customer_id goes into the session and the customer
-    lands on their own page. Landing here first logs out whoever was logged in,
-    so there is only ever one login at a time.
-    """
-    request.session.pop("current_user", None)
-    request.session.pop("customer_id", None)
-    request.session.pop("supplier_id", None)
-
-    error = None
-    if request.method == "POST":
-        customer_id = request.POST.get("customer_id", "")
-        password = request.POST.get("password", "")
-        customer = Customer.authenticate(customer_id, password)
-        if customer is not None:
-            request.session["customer_id"] = customer.customer_id
-            return redirect("djtraders:customer_detail", customer_id=customer.customer_id)
-        error = "Incorrect customer/password combination."
-
-    customers = Customer.objects.order_by("company_name")
-    context = {"customers": customers, "error": error}
-    return render(request, "djtraders/customers/customer_login.html", context)
-
-
-def customer_logout_view(request):
-    """Clears "customer_id" from the session and returns to the home page."""
-    request.session.pop("customer_id", None)
-    return redirect("djtraders:home")
 
 
 # region [WHY] Extra Credit 2 -- the "Buy It Again" card
@@ -466,3 +608,4 @@ def customer_buy_again_add(request, customer_id):
     if added:
         messages.success(request, "Added to your cart from Buy It Again: " + ", ".join(added) + ".")
     return redirect("djtraders:order_build", customer_id=customer_id)
+# endregion

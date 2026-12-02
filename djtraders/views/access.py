@@ -10,34 +10,22 @@ from django.shortcuts import redirect
 from ..models import Employee
 
 
-def own_customer_redirect(request, customer_id):
-    """
-    Sends a logged-in customer to their own page when customer_id is someone
-    else's. Returns None for an employee, a visitor, or a customer already on
-    their own page. customer_list passes customer_id=None, so any logged-in
-    customer is sent to their own page.
-    """
-    logged_in_customer_id = request.session.get("customer_id")
-    if logged_in_customer_id and logged_in_customer_id != customer_id:
-        return redirect("djtraders:customer_detail", customer_id=logged_in_customer_id)
+def own_customer_redirect(request):
+    """Sends a logged-in customer to their own page (customers/me/), whichever customer page they asked for."""
+    if request.session.get("customer_id"):
+        return redirect("djtraders:customer_me")
     return None
 
 
 def customer_access_denied(request, customer_id):
-    """
-    True unless the session is an employee (who may act for any customer) or
-    that customer's own login. Gates customer_edit and every cart view.
-    """
+    """True unless the session is an employee or that customer's own login. Gates customer_edit and every cart view."""
     if request.session.get("current_user"):
         return False
     return request.session.get("customer_id") != customer_id
 
 
 def order_access_denied(request, order):
-    """
-    True unless the session is an employee or the order's own customer. An order
-    whose customer was deleted (customer_id is None) is open to employees only.
-    """
+    """True unless the session is an employee or the order's own customer (an order with no customer is employees only)."""
     if request.session.get("current_user"):
         return False
     if order.customer_id is None:
@@ -46,31 +34,20 @@ def order_access_denied(request, order):
 
 
 def customer_tab_denied(request, customer_id):
-    """
-    True when a logged-in customer asks for someone else's tab. Employees and
-    visitors may view any customer's page, so only a different customer is refused.
-    """
+    """True when a logged-in customer asks for someone else's tab; employees and visitors may view any customer's page."""
     logged_in_customer_id = request.session.get("customer_id")
     return bool(logged_in_customer_id) and logged_in_customer_id != customer_id
 
 
 def supplier_access_denied(request, supplier_id):
-    """
-    True unless the session is that supplier or an employee. A supplier page
-    shows what each product earns, so unlike a customer page it is closed to
-    visitors.
-    """
+    """True unless the session is that supplier or an employee; a supplier page shows earnings, so visitors are refused."""
     if request.session.get("current_user"):
         return False
     return request.session.get("supplier_id") != supplier_id
 
 
 def employee_access_denied(request, employee_id):
-    """
-    True unless a logged-in employee is viewing their own page, or is a manager
-    (an employee other employees report to, Employee.is_manager). A manager may
-    open any employee's page; visitors, customers and suppliers are turned away.
-    """
+    """True unless a logged-in employee views their own page or is a manager (Employee.is_manager)."""
     viewer_id = request.session.get("current_user")
     if not viewer_id:
         return True
