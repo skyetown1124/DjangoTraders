@@ -154,3 +154,13 @@ if agent_settings is not None and getattr(agent_settings, "AGENT_MODEL_KEY", "")
         if value:
             os.environ.setdefault(name, str(value))
 # endregion
+
+# region [WHY] a key on its own is enough in a Codespace
+# In a codespace the key arrives as a GitHub Codespaces secret (AGENT_MODEL_KEY, asked for by
+# .devcontainer/devcontainer.json) rather than from agent_settings.py. When only the key is set, the
+# Cohere address and model from the Week 12 guide are filled in, so the key alone switches the model on.
+# Without a key nothing is set and the assistant runs without a language model.
+# endregion
+if os.environ.get("AGENT_MODEL_KEY"):
+    os.environ.setdefault("AGENT_MODEL_URL", "https://api.cohere.com/compatibility/v1/chat/completions")
+    os.environ.setdefault("AGENT_MODEL_NAME", "command-r7b-12-2024")

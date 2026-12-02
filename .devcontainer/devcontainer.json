@@ -8,7 +8,20 @@
     "service": "app",
     "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
     "postCreateCommand": "pip install --user -r requirements.txt",
-    "postAttachCommand": "echo 'Run the app with:  python manage.py runserver'",
+    // Each time the editor opens: install anything requirements.txt gained since the codespace was
+    // made (Assignment 4 added scikit-learn and openpyxl), then start the site in a terminal. Port
+    // 8000 opens in the browser by itself. Stop it with Ctrl+C; start it again with the same command.
+    "postAttachCommand": "pip install --user -q -r requirements.txt && python manage.py runserver",
+    // Assignment 4: the assistant's language model. GitHub asks for these when a codespace is created
+    // (or set them under Settings > Codespaces > Secrets). They arrive as environment variables, so no
+    // key file is needed in a codespace; settings.py fills in Cohere's address and model when only the
+    // key is given. Leave them empty to run the assistant without a model.
+    "secrets": {
+        "AGENT_MODEL_KEY": {
+            "description": "Your Cohere API key, for the assistant's AI features (Prepare me for a call, Explain this, Draft). Optional.",
+            "documentationUrl": "https://dashboard.cohere.com/api-keys"
+        }
+    },
     "forwardPorts": [8000],
     "portsAttributes": {
         "8000": { "label": "DjangoTraders", "onAutoForward": "openBrowser" },

@@ -1,5 +1,8 @@
 # DjangoTraders — Assignment 4
 
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/skyetown1124/DjangoTraders?ref=assignment-4)
+[![DjangoTraders checks](https://github.com/skyetown1124/DjangoTraders/actions/workflows/ci.yml/badge.svg?branch=assignment-4)](https://github.com/skyetown1124/DjangoTraders/actions/workflows/ci.yml)
+
 A Django site over the DjangoTraders (Northwind-style) PostgreSQL database, with pages for
 customers, employees and suppliers, dashboards of charts, product recommendations, and an
 assistant ("Ask" tab) that answers questions by calling tools.
@@ -60,14 +63,17 @@ This project contains:
 
 ## Run it in GitHub Codespaces
 
-The `.devcontainer/` folder (in the repository) starts Postgres 16 already loaded with the
-DjangoTraders database and installs `requirements.txt`, so `settings.py` works unchanged.
+1. Open <https://codespaces.new/skyetown1124/DjangoTraders?ref=assignment-4> (or the badge above) and
+   press **Create codespace**. GitHub offers an optional **AGENT_MODEL_KEY** secret: paste your Cohere
+   key there to switch on the assistant's AI features, or leave it empty to run without them. (You can
+   also set it later under GitHub **Settings → Codespaces → Secrets**, then restart the codespace.)
+2. Wait for setup (the first time takes a few minutes: Postgres starts with the class data and the
+   requirements install).
+3. The site starts by itself in a terminal and port 8000 opens in your browser. If it does not, run
+   `python manage.py runserver` and open port 8000 from the **Ports** tab.
 
-1. Open the Codespace, then in its terminal: `pip install --user -r requirements.txt`
-   (Assignment 4 needs scikit-learn and openpyxl, which an older Codespace may not have).
-2. Create `DjangoTraders/agent_settings.py` with your Cohere key (see step 4 above). It is listed in
-   `.gitignore`, so it is never committed.
-3. `python manage.py runserver`, then open the forwarded port 8000 from the **Ports** tab.
+The `.devcontainer/` folder does all of this, and `settings.py` works unchanged. The port is private:
+only you, signed in to GitHub, can open it.
 
 ## Pipeline (GitHub Actions) and the smoke test
 
